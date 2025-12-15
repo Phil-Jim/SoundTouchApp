@@ -1,0 +1,368 @@
+# React Native Mobile App Conversion Prompt
+
+## Project Overview
+Convert the SoundTouch Controller web application to a native mobile app using React Native, with an embedded backend to eliminate the need for a separate Raspberry Pi server.
+
+## Current State
+- **Frontend**: React 19 Progressive Web App with inline styles
+- **Backend**: FastAPI Python server running on Raspberry Pi
+- **Communication**: REST API + WebSockets for real-time updates
+- **Device Control**: bosesoundtouchapi Python library
+
+## Conversion Goals
+
+### 1. Frontend Migration (React → React Native)
+
+**Components to Convert:**
+- Dashboard.jsx → Dashboard screen with native navigation
+- SpeakerCard.jsx → Native card component with touch gestures
+- SpeakerDetail.jsx → Full-screen detail view
+- ZoneManager.jsx → Native modal/screen for zone management
+- NowPlaying.jsx → Now playing card with album art
+- PlaybackControls.jsx → Native playback buttons
+- VolumeSlider.jsx → Native slider component
+- PresetButtons.jsx → Native button grid
+
+**UI Considerations:**
+- Convert inline web styles to React Native StyleSheet
+- Replace hover states with touch feedback (onPressIn/onPressOut)
+- Use React Native components: View, Text, TouchableOpacity, ScrollView, Image
+- Implement native navigation (React Navigation)
+- Use platform-specific UI patterns (iOS vs Android)
+
+**Key Style Conversions:**
+```javascript
+// Web inline style
+style={{ backgroundColor: '#1a1a1a', padding: '20px' }}
+
+// React Native StyleSheet
+const styles = StyleSheet.create({
+  container: {
+    backgroundColor: '#1a1a1a',
+    padding: 20,
+  }
+});
+```
+
+### 2. Backend Integration Options
+
+**Option A: Embedded Python Backend (Recommended)**
+- Use **Chaquopy** (Android) to run Python directly in the app
+- Use **Kivy-iOS** or **BeeWare** (iOS) to package Python
+- Package bosesoundtouchapi and FastAPI dependencies
+- Run Python backend as a background service within the app
+- Pro: Self-contained app, no external server needed
+- Con: Larger app size, complexity in packaging
+
+**Option B: Native Backend Rewrite**
+- Rewrite backend in JavaScript/TypeScript using Node.js
+- Find or create JavaScript library for Bose SoundTouch API
+- Use React Native's built-in networking
+- Pro: Fully native JavaScript stack
+- Con: Need to reimplement all backend logic, may not have complete API library
+
+**Option C: Hybrid Approach**
+- Keep lightweight API client in React Native
+- Run Python backend on user's local network device (Pi, NAS, etc.)
+- App discovers and connects to backend on local network
+- Pro: Simpler app, backend can be updated independently
+- Con: Still requires external server
+
+**Recommended: Option A with Chaquopy**
+
+### 3. Embedded Backend Implementation (Chaquopy)
+
+**Android Setup:**
+```gradle
+// app/build.gradle
+plugins {
+    id 'com.chaquo.python'
+}
+
+chaquopy {
+    defaultConfig {
+        version "3.9"
+        pip {
+            install "fastapi"
+            install "uvicorn"
+            install "bosesoundtouchapi"
+            install "websockets"
+        }
+    }
+}
+```
+
+**Python Backend Service:**
+- Create Python service module in `app/src/main/python/`
+- Copy existing backend files (main.py, device_manager.py, zone_manager.py, etc.)
+- Expose Python API to React Native via Chaquopy bridge
+- Run uvicorn server on localhost:8000 within the app
+
+**React Native Bridge:**
+```javascript
+import { Python } from 'react-native-chaquopy';
+
+// Start backend on app launch
+Python.start();
+const backend = Python.import('main');
+await backend.start_server();
+
+// API calls now go to localhost:8000
+const response = await fetch('http://localhost:8000/api/devices');
+```
+
+**iOS Implementation:**
+- Use **Briefcase** or **BeeWare** to package Python for iOS
+- More complex due to iOS restrictions on dynamic code
+- May need to compile Python dependencies as static libraries
+- Alternative: Use Option C (external backend) for iOS
+
+### 4. Key Features to Implement
+
+**Navigation Structure:**
+```
+App
+├── Home (Dashboard)
+│   ├── Speaker Cards (list)
+│   └── Zone Status
+├── Speaker Detail (modal/screen)
+│   ├── Now Playing
+│   ├── Playback Controls
+│   ├── Volume Slider
+│   └── Presets
+├── Zone Manager (modal)
+│   ├── Create Zone
+│   ├── Manage Zones
+│   └── Dissolve Zone
+└── Settings
+    └── Add Speaker (manual IP)
+```
+
+**WebSocket Integration:**
+```javascript
+import { io } from 'socket.io-client';
+
+const socket = io('http://localhost:8000');
+
+socket.on('device_update', (data) => {
+  updateDeviceState(data);
+});
+
+socket.on('now_playing_update', (data) => {
+  updateNowPlaying(data);
+});
+```
+
+**Background Service (Android):**
+```javascript
+// Keep backend running when app is backgrounded
+import BackgroundService from 'react-native-background-actions';
+
+const backgroundTask = async () => {
+  // Keep Python backend alive
+  await Python.keep_alive();
+};
+
+BackgroundService.start(backgroundTask);
+```
+
+### 5. Platform-Specific Considerations
+
+**Android:**
+- Request INTERNET permission in AndroidManifest.xml
+- Request ACCESS_NETWORK_STATE for network discovery
+- Use Chaquopy for embedded Python backend
+- Test on Android 8.0+ (API level 26+)
+- Handle background service restrictions (Android 12+)
+
+**iOS:**
+- Network permissions in Info.plist
+- Python embedding more challenging (consider external backend)
+- Test on iOS 14+
+- Handle App Transport Security for local network access
+- Background execution limitations
+
+### 6. Dependencies
+
+**React Native Dependencies:**
+```json
+{
+  "dependencies": {
+    "react-native": "^0.73.0",
+    "@react-navigation/native": "^6.1.0",
+    "@react-navigation/stack": "^6.3.0",
+    "react-native-gesture-handler": "^2.14.0",
+    "socket.io-client": "^4.6.0",
+    "react-native-background-actions": "^3.0.0",
+    "axios": "^1.6.0"
+  }
+}
+```
+
+**Python Dependencies (embedded):**
+- fastapi==0.115.6
+- uvicorn==0.32.1
+- websockets==14.1
+- bosesoundtouchapi==1.0.7
+- pydantic==2.10.3
+
+### 7. File Structure
+
+```
+soundtouch-mobile/
+├── android/
+│   ├── app/
+│   │   ├── src/
+│   │   │   ├── main/
+│   │   │   │   ├── python/           # Python backend
+│   │   │   │   │   ├── main.py
+│   │   │   │   │   ├── device_manager.py
+│   │   │   │   │   ├── zone_manager.py
+│   │   │   │   │   └── websocket_handler.py
+│   │   │   │   └── AndroidManifest.xml
+│   │   └── build.gradle              # Chaquopy config
+├── ios/                               # iOS app
+├── src/
+│   ├── screens/
+│   │   ├── Dashboard.tsx
+│   │   ├── SpeakerDetail.tsx
+│   │   └── ZoneManager.tsx
+│   ├── components/
+│   │   ├── SpeakerCard.tsx
+│   │   ├── NowPlaying.tsx
+│   │   ├── PlaybackControls.tsx
+│   │   ├── VolumeSlider.tsx
+│   │   └── PresetButtons.tsx
+│   ├── services/
+│   │   ├── api.ts                    # API client
+│   │   └── websocket.ts              # WebSocket client
+│   ├── hooks/
+│   │   └── useDevices.ts
+│   └── App.tsx
+└── package.json
+```
+
+### 8. Migration Steps
+
+1. **Initialize React Native Project:**
+   ```bash
+   npx react-native init SoundTouchMobile --template react-native-template-typescript
+   ```
+
+2. **Set Up Chaquopy (Android):**
+   - Add Chaquopy plugin to build.gradle
+   - Configure Python version and dependencies
+   - Copy Python backend files to android/app/src/main/python/
+
+3. **Convert Components:**
+   - Create TypeScript interfaces for all data types
+   - Convert each React component to React Native
+   - Replace web APIs with React Native equivalents
+   - Test each component individually
+
+4. **Implement Navigation:**
+   - Set up React Navigation
+   - Create stack navigator for screens
+   - Implement modal presentations
+
+5. **Integrate Backend:**
+   - Start Python backend service on app launch
+   - Configure localhost API endpoints
+   - Set up WebSocket connections
+   - Handle connection errors and reconnection
+
+6. **Add Platform-Specific Features:**
+   - Android: Background service, Chaquopy integration
+   - iOS: Network permissions, consider backend strategy
+
+7. **Testing:**
+   - Test on physical devices (speakers on same network)
+   - Test background/foreground transitions
+   - Test zone creation and management
+   - Test WebSocket reconnection
+
+8. **Optimization:**
+   - Minimize app size (remove unused Python packages)
+   - Optimize image assets
+   - Implement lazy loading for screens
+   - Add error boundaries
+
+### 9. Challenges and Solutions
+
+**Challenge 1: Python Embedding Complexity**
+- Solution: Start with Chaquopy for Android, consider external backend for iOS initially
+- Alternative: Fully rewrite backend in TypeScript if Python embedding proves too difficult
+
+**Challenge 2: Background Execution**
+- Solution: Use React Native background tasks and Android foreground services
+- Keep WebSocket connection alive with periodic pings
+
+**Challenge 3: App Size**
+- Solution: Strip unused Python libraries, use ProGuard/R8 for code shrinking
+- Consider on-demand Python module loading
+
+**Challenge 4: Local Network Discovery**
+- Solution: Request network permissions, use React Native NetInfo
+- Implement manual IP entry as fallback (like current web app)
+
+**Challenge 5: Cross-Platform Consistency**
+- Solution: Share business logic, use platform-specific UI when needed
+- Consider iOS version with external backend if embedding is too complex
+
+### 10. Testing Strategy
+
+**Unit Tests:**
+- Test API client functions
+- Test state management logic
+- Test data transformations
+
+**Integration Tests:**
+- Test backend communication
+- Test WebSocket updates
+- Test zone management flows
+
+**Device Testing:**
+- Test on multiple Android versions (8.0+)
+- Test on multiple iOS versions (14+)
+- Test with real Bose SoundTouch speakers
+- Test on different network configurations
+
+### 11. Deployment
+
+**Android:**
+- Generate signed APK or AAB
+- Publish to Google Play Store
+- Internal testing → Closed testing → Open testing → Production
+
+**iOS:**
+- Set up Apple Developer account
+- Configure provisioning profiles
+- Generate IPA file
+- Publish to Apple App Store
+- TestFlight → App Review → App Store
+
+### 12. Future Enhancements
+
+- Background audio controls (lock screen)
+- Widgets for quick controls
+- Siri/Google Assistant integration
+- Multi-device sync
+- Cloud backup for presets/zones
+- Speaker discovery (see speaker-discovery-prompt.txt)
+
+## Summary
+
+This conversion will create a fully native mobile app that:
+1. Runs on both Android and iOS
+2. Embeds the Python backend (Android) or connects to external backend (iOS)
+3. Provides native UI/UX with React Native
+4. Maintains all existing features (device control, zones, presets)
+5. Works entirely on local network, no cloud required
+6. Can be distributed via app stores
+
+The recommended path is:
+1. Start with Android using Chaquopy for embedded backend
+2. Convert all UI components to React Native
+3. Test thoroughly on Android
+4. Port to iOS (consider external backend option for initial release)
+5. Iterate based on user feedback

@@ -1,0 +1,560 @@
+# Speaker Discovery Feature Implementation Prompt
+
+## Project Context
+
+The SoundTouch Controller currently requires manual IP address entry to add speakers to the system. Automatic speaker discovery was initially attempted but disabled due to implementation challenges. This prompt provides guidance for implementing robust automatic speaker discovery.
+
+## Current State
+
+### What Works
+- Manual device addition via IP address (`/api/devices/add`)
+- Device persistence in `backend/devices_config.json`
+- Full device control once added (power, volume, playback, zones)
+- WebSocket updates for real-time device status
+
+### What's Disabled
+- Automatic network scanning for Bose SoundTouch speakers
+- Device discovery endpoint (`/api/devices/discover`)
+- "Scan for Speakers" button in UI (removed from menu)
+
+### Relevant Code Files
+- `backend/device_manager.py` - Contains commented discovery code
+- `backend/main.py` - API endpoints including disabled discover endpoint
+- `frontend/src/App.js` - UI components (scan button removed)
+
+## Previous Discovery Attempt
+
+### What Was Tried
+The initial implementation attempted to use:
+```python
+from bosesoundtouchapi.discovery import SoundTouchDiscovery
+
+# Attempted discovery
+discovery = SoundTouchDiscovery()
+devices = discovery.discover()
+```
+
+### Issues Encountered
+1. **Timeout Issues**: Discovery would hang or timeout
+2. **Network Configuration**: Challenges with multicast/broadcast on different network setups
+3. **Reliability**: Inconsistent results across different network environments
+4. **Performance**: Blocking operations causing backend delays
+
+### Why It Was Disabled
+Discovery was temporarily disabled to:
+- Ensure stable core functionality (manual IP entry works reliably)
+- Focus on implementing multiroom zones and UI improvements
+- Avoid blocking the FastAPI event loop
+- Prevent user frustration with unreliable discovery
+
+## Implementation Requirements
+
+### Core Goals
+1. **Reliable Discovery**: Must work consistently across common network configurations
+2. **Non-Blocking**: Should not freeze the backend or UI
+3. **Fast Results**: Return discovered devices within 5-10 seconds
+4. **Error Handling**: Gracefully handle network issues, timeouts, and edge cases
+5. **Background Operation**: Allow discovery to run while other features continue working
+
+### Technical Requirements
+
+#### Backend Changes
+
+**1. Async Discovery Implementation:**
+```python
+async def discover_devices(self, timeout: int = 10) -> List[Dict]:
+    """
+    Discover Bose SoundTouch devices on the local network.
+
+    Args:
+        timeout: Discovery timeout in seconds (default: 10)
+
+    Returns:
+        List of discovered device information dictionaries
+    """
+    try:
+        loop = asyncio.get_event_loop()
+
+        # Run discovery in thread pool to avoid blocking
+        discovered = await asyncio.wait_for(
+            loop.run_in_executor(
+                None,
+                self._discover_sync
+            ),
+            timeout=timeout
+        )
+
+        return discovered
+
+    except asyncio.TimeoutError:
+        logger.warning(f"Device discovery timed out after {timeout} seconds")
+        return []
+    except Exception as e:
+        logger.error(f"Discovery failed: {e}")
+        return []
+
+def _discover_sync(self) -> List[Dict]:
+    """Synchronous discovery helper for thread pool execution."""
+    from bosesoundtouchapi.discovery import SoundTouchDiscovery
+
+    discovery = SoundTouchDiscovery()
+    devices = discovery.discover(timeout=8)  # Slightly less than async timeout
+
+    return [
+        {
+            'device_id': device.DeviceId,
+            'name': device.DeviceName,
+            'ip': device.Host,
+            'type': device.DeviceType,
+        }
+        for device in devices
+    ]
+```
+
+**2. API Endpoint:**
+```python
+@app.post("/api/devices/discover")
+async def discover_devices(timeout: int = 10):
+    """Discover Bose SoundTouch devices on network."""
+    try:
+        devices = await device_manager.discover_devices(timeout=timeout)
+        return {
+            "success": True,
+            "devices": devices,
+            "count": len(devices)
+        }
+    except Exception as e:
+        logger.error(f"Discovery endpoint error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+```
+
+**3. Background Discovery Task (Optional):**
+```python
+async def periodic_discovery_task():
+    """Background task to periodically discover new devices."""
+    while True:
+        try:
+            await asyncio.sleep(300)  # Run every 5 minutes
+            devices = await device_manager.discover_devices(timeout=10)
+
+            # Auto-add newly discovered devices
+            for device_info in devices:
+                if device_info['device_id'] not in device_manager.devices:
+                    logger.info(f"Auto-discovered new device: {device_info['name']}")
+                    await device_manager.add_device(device_info['ip'])
+
+        except Exception as e:
+            logger.error(f"Background discovery error: {e}")
+
+# Start on app startup
+@app.on_event("startup")
+async def start_background_tasks():
+    asyncio.create_task(periodic_discovery_task())
+```
+
+#### Frontend Changes
+
+**1. Restore Scan Button in Menu:**
+```javascript
+// In App.js
+const [isScanning, setIsScanning] = useState(false);
+const [discoveredDevices, setDiscoveredDevices] = useState([]);
+
+const handleScanForSpeakers = async () => {
+  setIsScanning(true);
+  setDiscoveredDevices([]);
+
+  try {
+    const response = await axios.post(`${API_BASE_URL}/api/devices/discover`, { timeout: 10 });
+
+    if (response.data.success) {
+      setDiscoveredDevices(response.data.devices);
+
+      if (response.data.count === 0) {
+        alert('No speakers found on network. Try adding manually by IP.');
+      }
+    }
+  } catch (error) {
+    console.error('Discovery failed:', error);
+    alert('Discovery failed. Try adding manually by IP.');
+  } finally {
+    setIsScanning(false);
+  }
+};
+
+// Add to menu
+<button onClick={handleScanForSpeakers} disabled={isScanning}>
+  <div style={{ fontWeight: 'bold' }}>
+    {isScanning ? 'Scanning...' : 'Scan for Speakers'}
+  </div>
+  <div style={{ fontSize: '11px', color: '#b3b3b3' }}>
+    {isScanning ? 'Searching network...' : 'Auto-discover devices'}
+  </div>
+</button>
+```
+
+**2. Discovery Results Display:**
+```javascript
+// Show discovered devices in a modal or list
+{discoveredDevices.length > 0 && (
+  <div style={{
+    position: 'fixed',
+    top: '50%',
+    left: '50%',
+    transform: 'translate(-50%, -50%)',
+    backgroundColor: '#2a2a2a',
+    padding: '24px',
+    borderRadius: '12px',
+    maxWidth: '500px',
+    width: '90%',
+  }}>
+    <h3>Discovered Speakers ({discoveredDevices.length})</h3>
+    {discoveredDevices.map(device => (
+      <div key={device.device_id} style={{
+        padding: '12px',
+        backgroundColor: '#1a1a1a',
+        borderRadius: '8px',
+        marginBottom: '8px',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+      }}>
+        <div>
+          <div style={{ fontWeight: 'bold' }}>{device.name}</div>
+          <div style={{ fontSize: '12px', color: '#b3b3b3' }}>{device.ip}</div>
+        </div>
+        <button
+          onClick={() => handleAddDevice(device.ip)}
+          style={{
+            backgroundColor: '#1DB954',
+            color: 'white',
+            padding: '8px 16px',
+            borderRadius: '20px',
+            border: 'none',
+            cursor: 'pointer',
+          }}
+        >
+          Add
+        </button>
+      </div>
+    ))}
+    <button onClick={() => setDiscoveredDevices([])}>Close</button>
+  </div>
+)}
+```
+
+## Network Discovery Deep Dive
+
+### How SoundTouch Discovery Works
+
+Bose SoundTouch devices use **Simple Service Discovery Protocol (SSDP)** which is part of UPnP:
+
+1. **Multicast Request**: Discovery sends UDP multicast to `239.255.255.250:1900`
+2. **Device Response**: SoundTouch speakers respond with their location and details
+3. **Device Info**: Client fetches device info via HTTP from speaker's IP
+
+### Common Network Issues
+
+**Issue 1: Multicast Not Working**
+- **Cause**: Some routers/switches block multicast traffic
+- **Solution**: Implement direct IP range scanning as fallback
+- **Code**:
+```python
+async def scan_ip_range(self, subnet: str = "192.168.1") -> List[Dict]:
+    """Scan IP range for SoundTouch devices (fallback method)."""
+    devices = []
+
+    async def check_device(ip: str):
+        try:
+            # Try to connect to SoundTouch API port
+            url = f"http://{ip}:8090/info"
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url, timeout=1) as response:
+                    if response.status == 200:
+                        data = await response.text()
+                        # Parse device info from XML
+                        return parse_device_info(data)
+        except:
+            return None
+
+    # Scan common IP range concurrently
+    tasks = [check_device(f"{subnet}.{i}") for i in range(1, 255)]
+    results = await asyncio.gather(*tasks)
+
+    return [r for r in results if r is not None]
+```
+
+**Issue 2: Firewall Blocking**
+- **Cause**: Host firewall blocks multicast or UPnP
+- **Solution**: Document firewall requirements, provide manual scanning option
+
+**Issue 3: Timeout Too Short**
+- **Cause**: Some devices take longer to respond
+- **Solution**: Configurable timeout (default 10s), allow user to extend
+
+**Issue 4: WiFi vs Ethernet**
+- **Cause**: Different network interfaces may not receive multicast
+- **Solution**: Scan all active network interfaces
+
+### Testing Strategy
+
+**1. Local Network Testing**
+```python
+# Test in various network scenarios
+scenarios = [
+    "Single speaker, same subnet",
+    "Multiple speakers, same subnet",
+    "Speakers on different VLANs",
+    "WiFi vs Ethernet",
+    "Router with multicast disabled",
+]
+```
+
+**2. Fallback Testing**
+```python
+# Test discovery fallbacks in order
+async def robust_discovery(self):
+    # Try SSDP first (fast)
+    devices = await self.ssdp_discovery(timeout=5)
+    if devices:
+        return devices
+
+    # Try mDNS/Bonjour
+    devices = await self.mdns_discovery(timeout=5)
+    if devices:
+        return devices
+
+    # Last resort: IP range scan (slow but reliable)
+    return await self.scan_ip_range(timeout=20)
+```
+
+**3. Edge Cases**
+- No speakers on network
+- Network disconnected
+- Speakers powered off then on during discovery
+- Multiple network interfaces
+- Docker/VM network configurations
+
+## Implementation Phases
+
+### Phase 1: Basic SSDP Discovery (Week 1)
+- [ ] Implement async SSDP discovery with timeout
+- [ ] Add `/api/devices/discover` endpoint
+- [ ] Test on local network with 1-2 speakers
+- [ ] Add basic error handling and logging
+
+### Phase 2: UI Integration (Week 1)
+- [ ] Restore "Scan for Speakers" menu button
+- [ ] Add loading state during scan
+- [ ] Display discovered devices with "Add" buttons
+- [ ] Handle no devices found gracefully
+
+### Phase 3: Fallback Methods (Week 2)
+- [ ] Implement IP range scanning fallback
+- [ ] Add mDNS discovery as alternative
+- [ ] Automatic fallback if SSDP fails
+- [ ] User option to choose discovery method
+
+### Phase 4: Polish & Testing (Week 2)
+- [ ] Comprehensive error messages
+- [ ] Network troubleshooting guide
+- [ ] Test on various network configurations
+- [ ] Performance optimization
+- [ ] Background periodic discovery (optional)
+
+### Phase 5: Advanced Features (Optional)
+- [ ] Auto-add newly discovered devices
+- [ ] Device online/offline status monitoring
+- [ ] Network topology visualization
+- [ ] Discovery via mobile app (if React Native version)
+
+## Configuration Options
+
+**Backend Configuration (config.json or environment variables):**
+```json
+{
+  "discovery": {
+    "enabled": true,
+    "timeout": 10,
+    "method": "auto",  // "ssdp", "scan", "auto"
+    "scan_subnet": "192.168.1",
+    "periodic_scan": false,
+    "periodic_interval": 300,
+    "auto_add": false
+  }
+}
+```
+
+**Frontend Settings:**
+```javascript
+// Allow users to configure discovery
+const [discoverySettings, setDiscoverySettings] = useState({
+  timeout: 10,
+  method: 'auto',
+});
+```
+
+## Error Handling
+
+**User-Friendly Messages:**
+```javascript
+const discoveryErrors = {
+  'timeout': 'Discovery timed out. Your network may block device discovery. Try manual IP entry.',
+  'no_devices': 'No speakers found. Ensure speakers are powered on and connected to the same network.',
+  'network_error': 'Network error during discovery. Check your network connection.',
+  'permission_denied': 'Network access denied. Check firewall settings.',
+};
+```
+
+**Backend Logging:**
+```python
+# Detailed logs for troubleshooting
+logger.debug("Starting SSDP discovery...")
+logger.debug(f"Multicast sent to {SSDP_ADDRESS}:{SSDP_PORT}")
+logger.debug(f"Received response from {ip}: {device_name}")
+logger.info(f"Discovery completed: {len(devices)} devices found")
+logger.warning("SSDP discovery failed, falling back to IP scan")
+logger.error(f"Discovery exception: {exception_details}")
+```
+
+## Documentation Updates
+
+**README.md:**
+```markdown
+### Speaker Discovery
+
+The app can automatically discover Bose SoundTouch speakers on your network:
+
+1. Tap the menu button (three dots)
+2. Select "Scan for Speakers"
+3. Wait 5-10 seconds for discovery to complete
+4. Tap "Add" next to discovered speakers
+
+**Troubleshooting:**
+- Ensure speakers and device are on the same WiFi network
+- Some routers block device discovery - try manual IP entry if scan fails
+- Discovery timeout can be adjusted in Settings
+```
+
+**DEPLOYMENT.md:**
+```markdown
+### Network Requirements for Discovery
+
+For automatic speaker discovery to work:
+- Multicast traffic must be enabled on your router
+- UDP port 1900 must be open
+- Speakers and server must be on same subnet
+
+If discovery doesn't work:
+- Check router settings for UPnP/SSDP
+- Use manual IP entry as fallback
+- Consider IP range scanning method
+```
+
+## Testing Checklist
+
+Before considering discovery feature complete:
+
+- [ ] Discovery works on simple home network (single router)
+- [ ] Discovery works with multiple speakers (3+)
+- [ ] Timeout is enforced and doesn't hang backend
+- [ ] UI shows clear loading state during scan
+- [ ] No devices found is handled gracefully
+- [ ] Network error is handled gracefully
+- [ ] Manual IP entry still works if discovery fails
+- [ ] Discovered devices can be added successfully
+- [ ] Duplicate devices are not added twice
+- [ ] Works on both WiFi and Ethernet connections
+- [ ] Works on Raspberry Pi deployment
+- [ ] Works on mobile devices (PWA or React Native)
+- [ ] Concurrent discoveries don't interfere with each other
+- [ ] Background periodic discovery doesn't impact performance (if enabled)
+
+## Performance Considerations
+
+**Optimization Strategies:**
+```python
+# Cache discovered devices briefly to avoid redundant scans
+discovery_cache = {}
+cache_ttl = 60  # seconds
+
+async def discover_with_cache(self, force: bool = False):
+    now = time.time()
+
+    if not force and 'devices' in discovery_cache:
+        if now - discovery_cache['timestamp'] < cache_ttl:
+            return discovery_cache['devices']
+
+    devices = await self.discover_devices()
+    discovery_cache['devices'] = devices
+    discovery_cache['timestamp'] = now
+
+    return devices
+```
+
+**Resource Limits:**
+```python
+# Limit concurrent IP scan tasks to avoid overwhelming network
+semaphore = asyncio.Semaphore(20)  # Max 20 concurrent checks
+
+async def check_device_with_limit(ip: str):
+    async with semaphore:
+        return await check_device(ip)
+```
+
+## Future Enhancements
+
+1. **Bluetooth Discovery**: Detect speakers via Bluetooth in addition to network
+2. **Cloud-Assisted Discovery**: Use Bose cloud API if available
+3. **Topology Mapping**: Show visual map of speakers in home
+4. **Room Assignment**: Auto-assign speakers to rooms based on discovery
+5. **Health Monitoring**: Detect when speakers go offline
+6. **Discovery Scheduling**: User-configurable periodic scans
+
+## References
+
+- bosesoundtouchapi documentation: https://github.com/thlucas1/bosesoundtouchapi
+- UPnP/SSDP specification: http://www.upnp.org/specs/arch/UPnP-arch-DeviceArchitecture-v1.0.pdf
+- Network scanning best practices
+- Python asyncio documentation
+- React state management for async operations
+
+## Success Criteria
+
+Discovery feature is considered complete when:
+1. Works reliably on 80%+ of home network configurations
+2. Completes within 10 seconds
+3. Doesn't impact other app functionality
+4. Provides clear feedback to user
+5. Fallback to manual entry works seamlessly
+6. Documented troubleshooting steps for common issues
+
+## Related Files to Modify
+
+1. `backend/device_manager.py` - Add/uncomment discovery methods
+2. `backend/main.py` - Enable `/api/devices/discover` endpoint
+3. `frontend/src/App.js` - Add scan button back to menu
+4. `frontend/src/components/DeviceDiscovery.jsx` - New component for showing results
+5. `README.md` - Document discovery feature
+6. `DEPLOYMENT.md` - Add network requirements
+7. `TROUBLESHOOTING.md` - Add discovery troubleshooting section (create if needed)
+
+## Quick Start Commands
+
+When resuming this feature:
+
+```bash
+# Backend: Test discovery standalone
+cd /mnt/c/soundtouch-controller/backend
+source venv/bin/activate
+python -c "from device_manager import DeviceManager; import asyncio; dm = DeviceManager(); print(asyncio.run(dm.discover_devices()))"
+
+# Frontend: Test UI changes
+cd /home/phil/soundtouch-controller/frontend
+npm start
+
+# Check bosesoundtouchapi version
+pip show bosesoundtouchapi
+```
+
+Good luck with the implementation!
