@@ -1,0 +1,28 @@
+version: '3.8'
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: soundtouch-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - CORS_ORIGINS=*
+    volumes:
+      - ./backend:/app
+    restart: unless-stopped
+    network_mode: host  # Required for mDNS device discovery
+
+  # Optional: If you want to serve frontend separately with nginx
+  # frontend:
+  #   image: nginx:alpine
+  #   container_name: soundtouch-frontend
+  #   ports:
+  #     - "80:80"
+  #   volumes:
+  #     - ./frontend/build:/usr/share/nginx/html:ro
+  #   restart: unless-stopped

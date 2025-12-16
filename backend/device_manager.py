@@ -118,10 +118,10 @@ class DeviceManager:
                 lambda: SoundTouchDevice(ip_address)
             )
 
-            # Verify device is reachable
-            status = await loop.run_in_executor(None, lambda: device.status())
-            if status:
-                device_id = device.config.device_id
+            # Verify device is reachable by getting its config
+            config = await loop.run_in_executor(None, lambda: device.config)
+            if config:
+                device_id = config.device_id
                 self.devices[device_id] = device
 
                 info = await self._get_device_info(device)
