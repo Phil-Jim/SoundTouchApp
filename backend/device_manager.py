@@ -112,26 +112,42 @@ class DeviceManager:
             Device information or None if failed
         """
         try:
+            logger.info(f"Attempting to add device at {ip_address}")
             loop = asyncio.get_event_loop()
             device = await loop.run_in_executor(
                 None,
                 lambda: SoundTouchDevice(ip_address)
             )
+            logger.info(f"SoundTouchDevice created for {ip_address}")
 
-            # Verify device is reachable by getting its config
-            config = await loop.run_in_executor(None, lambda: device.config)
-            if config:
-                device_id = config.device_id
+            # Get device info using PascalCase properties
+            device_id = device.DeviceId if hasattr(device, 'DeviceId') else None
+            device_name = device.DeviceName if hasattr(device, 'DeviceName') else f'Speaker at {ip_address}'
+            device_type = device.DeviceType if hasattr(device, 'DeviceType') else 'SoundTouch'
+            mac_address = device.MacAddress if hasattr(device, 'MacAddress') else None
+
+            logger.info(f"Device ID: {device_id}, Name: {device_name}, Type: {device_type}")
+
+            if device_id:
                 self.devices[device_id] = device
 
-                info = await self._get_device_info(device)
+                info = DeviceInfo(
+                    device_id=device_id,
+                    name=device_name,
+                    ip_address=ip_address,
+                    mac_address=mac_address,
+                    device_type=device_type,
+                    is_online=True
+                )
                 self.device_info[device_id] = info
 
                 logger.info(f"Manually added device: {info.name} ({device_id})")
                 return info
+            else:
+                logger.error(f"Failed to add device at {ip_address}: Could not get device_id")
 
         except Exception as e:
-            logger.error(f"Failed to add device at {ip_address}: {e}")
+            logger.error(f"Failed to add device at {ip_address}: {e}", exc_info=True)
 
         return None
 
