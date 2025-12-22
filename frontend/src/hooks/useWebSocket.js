@@ -3,7 +3,18 @@
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 
-const WS_URL = process.env.REACT_APP_WS_URL || 'ws://localhost:8000/ws/events';
+// Dynamically construct WebSocket URL based on current page location
+const getWebSocketURL = () => {
+  if (process.env.REACT_APP_WS_URL) {
+    return process.env.REACT_APP_WS_URL;
+  }
+
+  // Use the current page's host to construct WebSocket URL
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const host = window.location.host;
+  return `${protocol}//${host}/ws/events`;
+};
+
 const RECONNECT_INTERVAL = 5000;
 const HEARTBEAT_INTERVAL = 30000;
 
@@ -16,7 +27,9 @@ export const useWebSocket = (onMessage) => {
 
   const connect = useCallback(() => {
     try {
-      const ws = new WebSocket(WS_URL);
+      const wsUrl = getWebSocketURL();
+      console.log('Connecting to WebSocket:', wsUrl);
+      const ws = new WebSocket(wsUrl);
 
       ws.onopen = () => {
         console.log('WebSocket connected');
