@@ -3,6 +3,7 @@ import asyncio
 import logging
 from typing import Dict, List, Optional
 from bosesoundtouchapi import SoundTouchDevice
+from bosesoundtouchapi.models.zone import Zone
 from models import ZoneInfo
 from device_manager import device_manager
 
@@ -29,8 +30,11 @@ class ZoneManager:
             Zone information or None if failed
         """
         async with self._zone_lock:
+            # Get master client (SoundTouchClient has zone methods)
+            master_client = device_manager.get_client(master_id)
             master_device = device_manager.get_device(master_id)
-            if not master_device:
+
+            if not master_client or not master_device:
                 logger.error(f"Master device {master_id} not found")
                 return None
 
@@ -50,10 +54,16 @@ class ZoneManager:
             try:
                 loop = asyncio.get_event_loop()
 
-                # Create zone using master device
+                # Create zone using SoundTouchClient.CreateZone method
+                # First create a Zone object
+                zone_config = Zone(master_device)
+                for slave in slave_devices:
+                    zone_config.AddMember(slave)
+
+                # Create the zone on the master device
                 await loop.run_in_executor(
                     None,
-                    lambda: master_device.create_zone(slave_devices)
+                    lambda: master_client.CreateZone(zone_config)
                 )
 
                 # Create zone info
@@ -94,20 +104,28 @@ class ZoneManager:
                 logger.warning(f"Device {device_id} already in zone {zone_id}")
                 return True
 
+            master_client = device_manager.get_client(zone.master_id)
             master_device = device_manager.get_device(zone.master_id)
             new_slave = device_manager.get_device(device_id)
 
-            if not master_device or not new_slave:
+            if not master_client or not master_device or not new_slave:
                 logger.error("Master or slave device not found")
                 return False
 
             try:
                 loop = asyncio.get_event_loop()
 
-                # Add slave to zone
+                # Add slave to zone - recreate the zone with the new member
+                zone_config = Zone(master_device)
+                for slave_id in zone.slave_ids:
+                    slave = device_manager.get_device(slave_id)
+                    if slave:
+                        zone_config.AddMember(slave)
+                zone_config.AddMember(new_slave)
+
                 await loop.run_in_executor(
                     None,
-                    lambda: master_device.add_zone_slave([new_slave])
+                    lambda: master_client.CreateZone(zone_config)
                 )
 
                 zone.slave_ids.append(device_id)
@@ -140,29 +158,48 @@ class ZoneManager:
                 logger.warning(f"Device {device_id} not in zone {zone_id}")
                 return True
 
+            master_client = device_manager.get_client(zone.master_id)
             master_device = device_manager.get_device(zone.master_id)
-            slave_device = device_manager.get_device(device_id)
 
-            if not master_device or not slave_device:
-                logger.error("Master or slave device not found")
+            if not master_client or not master_device:
+                logger.error("Master device not found")
                 return False
 
             try:
                 loop = asyncio.get_event_loop()
 
-                # Remove slave from zone
-                await loop.run_in_executor(
-                    None,
-                    lambda: master_device.remove_zone_slave([slave_device])
-                )
-
+                # Remove device from slave list
                 zone.slave_ids.remove(device_id)
+
+                # Recreate zone without the removed device
+                if zone.slave_ids:
+                    zone_config = Zone(master_device)
+                    for slave_id in zone.slave_ids:
+                        slave = device_manager.get_device(slave_id)
+                        if slave:
+                            zone_config.AddMember(slave)
+
+                    await loop.run_in_executor(
+                        None,
+                        lambda: master_client.CreateZone(zone_config)
+                    )
+                else:
+                    # If no slaves left, remove the zone entirely
+                    await loop.run_in_executor(
+                        None,
+                        lambda: master_client.RemoveZone()
+                    )
+                    del self.zones[zone_id]
+
                 logger.info(f"Removed device {device_id} from zone {zone_id}")
 
                 return True
 
             except Exception as e:
                 logger.error(f"Failed to remove device from zone: {e}")
+                # Re-add the device to slave_ids if we failed
+                if device_id not in zone.slave_ids:
+                    zone.slave_ids.append(device_id)
                 return False
 
     async def dissolve_zone(self, zone_id: str) -> bool:
@@ -181,35 +218,33 @@ class ZoneManager:
                 logger.error(f"Zone {zone_id} not found")
                 return False
 
-            master_device = device_manager.get_device(zone.master_id)
-            if not master_device:
+            master_client = device_manager.get_client(zone.master_id)
+            if not master_client:
                 logger.error(f"Master device {zone.master_id} not found")
                 return False
 
             try:
                 loop = asyncio.get_event_loop()
 
-                # Remove all slaves
-                slave_devices = []
-                for slave_id in zone.slave_ids:
-                    slave = device_manager.get_device(slave_id)
-                    if slave:
-                        slave_devices.append(slave)
-
-                if slave_devices:
+                # Try to remove zone from the device
+                # If it fails (e.g., zone doesn't exist on device), we'll still remove it from our registry
+                try:
                     await loop.run_in_executor(
                         None,
-                        lambda: master_device.remove_zone_slave(slave_devices)
+                        lambda: master_client.RemoveZone()
                     )
+                    logger.info(f"Removed zone from device {zone.master_id}")
+                except Exception as device_error:
+                    logger.warning(f"Could not remove zone from device (may not exist): {device_error}")
 
-                # Remove zone from registry
+                # Always remove zone from our registry
                 del self.zones[zone_id]
                 logger.info(f"Dissolved zone {zone_id}")
 
                 return True
 
             except Exception as e:
-                logger.error(f"Failed to dissolve zone: {e}")
+                logger.error(f"Failed to dissolve zone: {e}", exc_info=True)
                 return False
 
     def get_zone(self, zone_id: str) -> Optional[ZoneInfo]:

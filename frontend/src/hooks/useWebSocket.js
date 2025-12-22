@@ -9,9 +9,15 @@ const getWebSocketURL = () => {
     return process.env.REACT_APP_WS_URL;
   }
 
-  // Use the current page's host to construct WebSocket URL
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const host = window.location.host;
+  const hostname = window.location.hostname;
+
+  // In development, React runs on port 3000 but backend is on 8000
+  // In production, everything is served from the same port
+  const isDevelopment = window.location.port === '3000';
+  const port = isDevelopment ? '8000' : window.location.port;
+
+  const host = port ? `${hostname}:${port}` : hostname;
   return `${protocol}//${host}/ws/events`;
 };
 
