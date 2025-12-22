@@ -309,7 +309,22 @@ class DeviceManager:
 
         try:
             loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, lambda: client.SelectPreset(preset_id))
+
+            # Use the numbered preset methods (SelectPreset1, SelectPreset2, etc.)
+            preset_methods = {
+                1: client.SelectPreset1,
+                2: client.SelectPreset2,
+                3: client.SelectPreset3,
+                4: client.SelectPreset4,
+                5: client.SelectPreset5,
+                6: client.SelectPreset6,
+            }
+
+            if preset_id not in preset_methods:
+                logger.error(f"Invalid preset ID: {preset_id}. Must be 1-6.")
+                return False
+
+            await loop.run_in_executor(None, preset_methods[preset_id])
             logger.info(f"Playing preset {preset_id} on {device_id}")
             return True
         except Exception as e:
