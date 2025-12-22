@@ -158,13 +158,24 @@ class DeviceManager:
                 self.devices[device_id] = device
                 self.clients[device_id] = SoundTouchClient(device)
 
+                # Check if device is actually powered on (not in standby)
+                is_powered_on = True
+                try:
+                    now_playing = self.clients[device_id].GetNowPlayingStatus()
+                    # Device is in standby if source is STANDBY
+                    if now_playing and hasattr(now_playing, 'Source'):
+                        is_powered_on = now_playing.Source != 'STANDBY'
+                except Exception:
+                    # If we can't get status, assume it's on
+                    pass
+
                 info = DeviceInfo(
                     device_id=device_id,
                     name=device_name,
                     ip_address=ip_address,
                     mac_address=mac_address,
                     device_type=device_type,
-                    is_online=True
+                    is_online=is_powered_on
                 )
                 self.device_info[device_id] = info
 

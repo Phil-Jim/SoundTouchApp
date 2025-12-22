@@ -261,7 +261,7 @@ function App() {
             <div style={headerContentStyle}>
               <div style={titleSectionStyle}>
                 <div>
-                  <h1 style={titleStyle}>SoundTouch Controller</h1>
+                  <h1 style={titleStyle}>Bose SoundTouch</h1>
                   <div style={statusStyle}>
                     <span>{devices.length} speakers</span>
                     {zones.length > 0 && <span>• {zones.length} zones</span>}

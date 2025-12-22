@@ -29,7 +29,13 @@ const Dashboard = ({ devices, zones, onSelectDevice, onRefresh, onAddDevice }) =
   const pageStyle = {
     minHeight: '100vh',
     backgroundColor: '#1a1a1a',
-    padding: '20px',
+    padding: '20px 0',
+  };
+
+  const containerStyle = {
+    maxWidth: '1400px',
+    margin: '0 auto',
+    padding: '0 20px',
   };
 
   const headerStyle = {
@@ -79,14 +85,15 @@ const Dashboard = ({ devices, zones, onSelectDevice, onRefresh, onAddDevice }) =
   if (!devices || devices.length === 0) {
     return (
       <div style={pageStyle}>
-        <div style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          minHeight: '60vh',
-          textAlign: 'center',
-        }}>
+        <div style={containerStyle}>
+          <div style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            minHeight: '60vh',
+            textAlign: 'center',
+          }}>
           <h2 style={{ color: 'white', fontSize: '24px', marginBottom: '16px' }}>
             No Speakers Found
           </h2>
@@ -170,14 +177,16 @@ const Dashboard = ({ devices, zones, onSelectDevice, onRefresh, onAddDevice }) =
             </div>
           </div>
         )}
+        </div>
       </div>
     );
   }
 
   return (
     <div style={pageStyle}>
-      {/* Header */}
-      <div style={headerStyle}>
+      <div style={containerStyle}>
+        {/* Header */}
+        <div style={headerStyle}>
         <div>
           <h1 style={titleStyle}>Speakers</h1>
           <p style={{ color: '#b3b3b3', margin: '4px 0 0 0' }}>
@@ -280,9 +289,11 @@ const Dashboard = ({ devices, zones, onSelectDevice, onRefresh, onAddDevice }) =
               zoneInfo={zone}
               onClick={() => onSelectDevice(device)}
               onRemove={() => onRefresh()}
+              onRefreshDevices={onRefresh}
             />
           );
         })}
+      </div>
       </div>
     </div>
   );

@@ -1,13 +1,15 @@
 /**
  * Custom hook for managing devices
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import * as api from '../services/api';
 
 export const useDevices = () => {
   const [devices, setDevices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [updateCounter, setUpdateCounter] = useState(0);
+  const isFetchingRef = useRef(false);
 
   const fetchDevices = useCallback(async () => {
     try {
@@ -20,6 +22,28 @@ export const useDevices = () => {
       console.error('Failed to fetch devices:', err);
     } finally {
       setLoading(false);
+    }
+  }, []);
+
+  const pollDevices = useCallback(async () => {
+    // Skip if already fetching to avoid overlapping requests
+    if (isFetchingRef.current) return;
+
+    try {
+      isFetchingRef.current = true;
+      const response = await api.getDevices();
+      // Add timestamp to each device to force React to see it as new
+      const devicesWithTimestamp = response.data.map(device => ({
+        ...device,
+        _lastUpdate: Date.now()
+      }));
+      setDevices(devicesWithTimestamp);
+      setUpdateCounter(prev => prev + 1);
+      setError(null);
+    } catch (err) {
+      console.error('Failed to poll devices:', err);
+    } finally {
+      isFetchingRef.current = false;
     }
   }, []);
 
@@ -59,8 +83,20 @@ export const useDevices = () => {
   }, []);
 
   useEffect(() => {
+    // Initial fetch
     fetchDevices();
-  }, [fetchDevices]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    // Poll every 5 seconds to keep power states in sync
+    const interval = setInterval(() => {
+      pollDevices();
+    }, 5000);
+
+    return () => clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return {
     devices,
@@ -70,5 +106,6 @@ export const useDevices = () => {
     discoverDevices,
     addDevice,
     updateDevice,
+    updateCounter,
   };
 };

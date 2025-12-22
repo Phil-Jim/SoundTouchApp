@@ -237,7 +237,7 @@ const SpeakerDetail = ({ device, onBack, onUpdate }) => {
 
   const powerButtonStyle = {
     padding: '10px 16px',
-    backgroundColor: device.is_online ? '#1DB954' : '#666',
+    backgroundColor: device.is_online ? '#1DB954' : '#dc3545',
     color: 'white',
     border: 'none',
     borderRadius: '20px',

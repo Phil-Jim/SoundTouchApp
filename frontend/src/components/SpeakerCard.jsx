@@ -4,7 +4,7 @@
 import React, { useState, useEffect } from 'react';
 import * as api from '../services/api';
 
-const SpeakerCard = ({ device, isInZone, isMaster, zoneInfo, onClick, onRemove }) => {
+const SpeakerCard = ({ device, isInZone, isMaster, zoneInfo, onClick, onRemove, onRefreshDevices }) => {
   const [nowPlaying, setNowPlaying] = useState(null);
   const [volume, setVolume] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -26,6 +26,10 @@ const SpeakerCard = ({ device, isInZone, isMaster, zoneInfo, onClick, onRemove }
     };
 
     fetchDeviceStatus();
+
+    // Poll device status every 3 seconds
+    const interval = setInterval(fetchDeviceStatus, 3000);
+    return () => clearInterval(interval);
   }, [device.device_id]);
 
   const handlePowerToggle = async (e) => {
@@ -33,6 +37,12 @@ const SpeakerCard = ({ device, isInZone, isMaster, zoneInfo, onClick, onRemove }
     setIsLoading(true);
     try {
       await api.powerToggle(device.device_id);
+      // Wait a moment for the device to respond, then refresh
+      setTimeout(() => {
+        if (onRefreshDevices) {
+          onRefreshDevices();
+        }
+      }, 1000);
     } catch (err) {
       console.error('Failed to toggle power:', err);
     } finally {
@@ -205,7 +215,7 @@ const SpeakerCard = ({ device, isInZone, isMaster, zoneInfo, onClick, onRemove }
         style={{
           width: '100%',
           padding: '10px',
-          backgroundColor: device.is_online ? '#1DB954' : '#666',
+          backgroundColor: device.is_online ? '#1DB954' : '#dc3545',
           color: 'white',
           border: 'none',
           borderRadius: '20px',
@@ -215,7 +225,7 @@ const SpeakerCard = ({ device, isInZone, isMaster, zoneInfo, onClick, onRemove }
           fontSize: '14px',
         }}
       >
-        {device.is_online ? 'POWER ON' : 'POWER OFF'}
+        Power
       </button>
 
       {/* Remove confirmation */}

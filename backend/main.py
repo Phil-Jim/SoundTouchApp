@@ -1,5 +1,6 @@
 """FastAPI main application for SoundTouch Controller."""
 import logging
+import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -78,7 +79,31 @@ app.add_middleware(
 @app.get("/api/devices", response_model=list[DeviceInfo])
 async def list_devices():
     """List all discovered SoundTouch devices."""
-    return device_manager.get_all_devices()
+    devices = device_manager.get_all_devices()
+
+    # Update power status for each device
+    for device in devices:
+        try:
+            client = device_manager.get_client(device.device_id)
+            if client:
+                loop = asyncio.get_event_loop()
+                now_playing = await loop.run_in_executor(
+                    None,
+                    lambda c=client: c.GetNowPlayingStatus()
+                )
+                # Update is_online based on whether device is in standby
+                if now_playing and hasattr(now_playing, 'Source'):
+                    old_status = device.is_online
+                    device.is_online = now_playing.Source != 'STANDBY'
+                    logger.info(f"{device.name}: Source={now_playing.Source}, is_online={device.is_online} (was {old_status})")
+                else:
+                    logger.warning(f"{device.name}: now_playing has no Source attribute")
+        except Exception as e:
+            # If we can't get status, keep current state
+            logger.error(f"{device.name}: Failed to get power status: {e}")
+            pass
+
+    return devices
 
 
 @app.get("/api/devices/discover", response_model=list[DeviceInfo])
