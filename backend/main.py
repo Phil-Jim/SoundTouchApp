@@ -260,29 +260,34 @@ async def select_source(device_id: str, source_data: SourceSelect):
 
 # ===== Radio Endpoints =====
 
-@app.get("/api/devices/{device_id}/radio/search")
-async def search_radio_stations(device_id: str, query: str, source: str = "TUNEIN"):
-    """Search for radio stations."""
+@app.get("/api/tunein/search")
+async def search_tunein(query: str):
+    """Search TuneIn for radio stations."""
+    if not query or len(query.strip()) < 2:
+        raise HTTPException(status_code=400, detail="Query must be at least 2 characters")
+
+    results = await device_manager.search_tunein(query)
+    return results
+
+
+@app.post("/api/devices/{device_id}/tunein/play")
+async def play_tunein_station(device_id: str, station_data: dict):
+    """Play a TuneIn station."""
     device = device_manager.get_device(device_id)
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
 
-    stations = await device_manager.search_radio_stations(device_id, query, source)
-    return stations
+    guide_id = station_data.get("guide_id")
+    station_name = station_data.get("name", "Unknown Station")
 
+    if not guide_id:
+        raise HTTPException(status_code=400, detail="Missing guide_id")
 
-@app.post("/api/devices/{device_id}/radio/play")
-async def play_radio_station(device_id: str, station_data: dict):
-    """Play a radio station."""
-    device = device_manager.get_device(device_id)
-    if not device:
-        raise HTTPException(status_code=404, detail="Device not found")
-
-    success = await device_manager.play_radio_station(device_id, station_data)
+    success = await device_manager.play_tunein_station(device_id, guide_id, station_name)
     if not success:
-        raise HTTPException(status_code=400, detail="Failed to play radio station")
+        raise HTTPException(status_code=400, detail="Failed to play station")
 
-    return {"status": "success", "station": station_data.get("name")}
+    return {"status": "success", "station": station_name}
 
 
 # ===== Multiroom Zone Endpoints =====

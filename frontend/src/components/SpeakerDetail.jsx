@@ -15,6 +15,10 @@ const SpeakerDetail = ({ device, onBack, onUpdate }) => {
   const [zone, setZone] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectingSource, setSelectingSource] = useState(null);
+  const [radioQuery, setRadioQuery] = useState('');
+  const [radioResults, setRadioResults] = useState([]);
+  const [searchingRadio, setSearchingRadio] = useState(false);
+  const [playingStation, setPlayingStation] = useState(null);
 
   useEffect(() => {
     fetchDeviceDetails();
@@ -68,6 +72,37 @@ const SpeakerDetail = ({ device, onBack, onUpdate }) => {
       alert(`Failed to select source: ${err.response?.data?.detail || err.message}`);
     } finally {
       setSelectingSource(null);
+    }
+  };
+
+  const handleSearchRadio = async () => {
+    if (!radioQuery || radioQuery.trim().length < 2) {
+      return;
+    }
+
+    try {
+      setSearchingRadio(true);
+      const response = await api.searchTuneIn(radioQuery);
+      setRadioResults(response.data || response);
+    } catch (err) {
+      console.error('Failed to search radio:', err);
+      alert(`Failed to search: ${err.response?.data?.detail || err.message}`);
+    } finally {
+      setSearchingRadio(false);
+    }
+  };
+
+  const handlePlayStation = async (station) => {
+    try {
+      setPlayingStation(station.guide_id);
+      await api.playTuneInStation(device.device_id, station);
+      // Refresh device details
+      await fetchDeviceDetails();
+    } catch (err) {
+      console.error('Failed to play station:', err);
+      alert(`Failed to play station: ${err.response?.data?.detail || err.message}`);
+    } finally {
+      setPlayingStation(null);
     }
   };
 
@@ -383,6 +418,134 @@ const SpeakerDetail = ({ device, onBack, onUpdate }) => {
             </div>
           </div>
         )}
+
+        {/* TuneIn Radio Search */}
+        <div style={sectionStyle}>
+          <h3 style={sectionTitleStyle}>Search Radio Stations</h3>
+
+          {/* Search Input */}
+          <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+            <input
+              type="text"
+              value={radioQuery}
+              onChange={(e) => setRadioQuery(e.target.value)}
+              onKeyPress={(e) => e.key === 'Enter' && handleSearchRadio()}
+              placeholder="Search for stations..."
+              style={{
+                flex: 1,
+                padding: '10px',
+                borderRadius: '8px',
+                border: '2px solid #444',
+                backgroundColor: '#1a1a1a',
+                color: 'white',
+                fontSize: '14px',
+              }}
+            />
+            <button
+              onClick={handleSearchRadio}
+              disabled={searchingRadio || radioQuery.trim().length < 2}
+              style={{
+                padding: '10px 20px',
+                borderRadius: '8px',
+                border: '2px solid #1DB954',
+                backgroundColor: '#1DB954',
+                color: 'white',
+                cursor: searchingRadio ? 'wait' : 'pointer',
+                opacity: radioQuery.trim().length < 2 ? 0.5 : 1,
+                fontWeight: '500',
+              }}
+            >
+              {searchingRadio ? 'Searching...' : 'Search'}
+            </button>
+          </div>
+
+          {/* Search Results */}
+          {radioResults.length > 0 && (
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
+              gap: '12px',
+            }}>
+              {radioResults.map((station) => {
+                const isPlaying = playingStation === station.guide_id;
+                return (
+                  <button
+                    key={station.guide_id}
+                    onClick={() => handlePlayStation(station)}
+                    disabled={isPlaying}
+                    style={{
+                      padding: '12px',
+                      borderRadius: '8px',
+                      border: '2px solid #444',
+                      textAlign: 'left',
+                      backgroundColor: '#1a1a1a',
+                      cursor: isPlaying ? 'wait' : 'pointer',
+                      opacity: isPlaying ? 0.7 : 1,
+                      transition: 'all 0.2s',
+                    }}
+                    onMouseEnter={(e) => {
+                      if (!isPlaying) {
+                        e.currentTarget.style.backgroundColor = '#333';
+                        e.currentTarget.style.borderColor = '#1DB954';
+                      }
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = '#1a1a1a';
+                      e.currentTarget.style.borderColor = '#444';
+                    }}
+                  >
+                    {isPlaying && (
+                      <div style={{
+                        width: '16px',
+                        height: '16px',
+                        border: '2px solid transparent',
+                        borderTopColor: '#1DB954',
+                        borderRadius: '50%',
+                        margin: '0 auto 8px',
+                        animation: 'spin 1s linear infinite'
+                      }}></div>
+                    )}
+                    <div style={{
+                      fontSize: '14px',
+                      fontWeight: '500',
+                      color: 'white',
+                      marginBottom: '4px',
+                    }}>
+                      {station.name}
+                    </div>
+                    {station.subtext && (
+                      <div style={{
+                        fontSize: '12px',
+                        color: '#b3b3b3',
+                        marginBottom: '4px',
+                      }}>
+                        {station.subtext}
+                      </div>
+                    )}
+                    {station.bitrate && (
+                      <div style={{
+                        fontSize: '11px',
+                        color: '#888',
+                      }}>
+                        {station.bitrate}kbps
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {radioResults.length === 0 && radioQuery && !searchingRadio && (
+            <div style={{
+              textAlign: 'center',
+              padding: '20px',
+              color: '#888',
+            }}>
+              No stations found. Try a different search term.
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

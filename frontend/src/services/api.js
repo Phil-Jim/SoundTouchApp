@@ -59,6 +59,11 @@ export const removeFromZone = (zoneId, deviceId) =>
 export const dissolveZone = (zoneId) => api.delete(`/api/zones/${zoneId}`);
 export const getDeviceZone = (deviceId) => api.get(`/api/devices/${deviceId}/zone`);
 
+// TuneIn Radio
+export const searchTuneIn = (query) => api.get(`/api/tunein/search?query=${encodeURIComponent(query)}`);
+export const playTuneInStation = (deviceId, station) =>
+  api.post(`/api/devices/${deviceId}/tunein/play`, station);
+
 // Health
 export const healthCheck = () => api.get('/api/health');
 

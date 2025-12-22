@@ -2,8 +2,10 @@
 import asyncio
 import json
 import logging
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Dict, Optional, List, Any
+import aiohttp
 from bosesoundtouchapi import SoundTouchDevice, SoundTouchClient
 from bosesoundtouchapi.soundtouchdiscovery import SoundTouchDiscovery
 from bosesoundtouchapi.soundtouchkeys import SoundTouchKeys
@@ -543,6 +545,117 @@ class DeviceManager:
 
         except Exception as e:
             logger.error(f"Failed to play radio station for {device_id}: {e}", exc_info=True)
+            return False
+
+    async def search_tunein(self, query: str) -> List[Dict]:
+        """
+        Search TuneIn for radio stations.
+
+        Args:
+            query: Search query string
+
+        Returns:
+            List of station results
+        """
+        try:
+            url = f"http://opml.radiotime.com/Search.ashx?query={query}"
+
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url) as response:
+                    if response.status != 200:
+                        logger.error(f"TuneIn search failed with status {response.status}")
+                        return []
+
+                    xml_content = await response.text()
+
+            # Parse OPML XML
+            root = ET.fromstring(xml_content)
+            results = []
+
+            for outline in root.findall('.//outline'):
+                outline_type = outline.get('type', '')
+
+                # Only include audio stations (not links or text)
+                if outline_type == 'audio':
+                    guide_id = outline.get('guide_id', '')
+                    results.append({
+                        'guide_id': guide_id,
+                        'name': outline.get('text', ''),
+                        'image': outline.get('image', ''),
+                        'bitrate': outline.get('bitrate', ''),
+                        'reliability': outline.get('reliability', ''),
+                        'subtext': outline.get('subtext', ''),
+                    })
+
+            logger.info(f"Found {len(results)} TuneIn stations for query: {query}")
+            return results
+
+        except Exception as e:
+            logger.error(f"Failed to search TuneIn: {e}", exc_info=True)
+            return []
+
+    async def play_tunein_station(self, device_id: str, guide_id: str, station_name: str) -> bool:
+        """
+        Play a TuneIn station on the device.
+
+        Args:
+            device_id: Device ID
+            guide_id: TuneIn guide ID (e.g., 's12345')
+            station_name: Station name for logging
+
+        Returns:
+            True if successful
+        """
+        client = self.get_client(device_id)
+        if not client:
+            return False
+
+        try:
+            # Get the M3U file from TuneIn to get the stream URL
+            url = f"http://opml.radiotime.com/Tune.ashx?id={guide_id}"
+
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url) as response:
+                    if response.status != 200:
+                        logger.error(f"Failed to get TuneIn stream URL: status {response.status}")
+                        return False
+
+                    m3u_content = await response.text()
+
+            # Parse M3U to get stream URL
+            stream_url = None
+            for line in m3u_content.strip().split('\n'):
+                line = line.strip()
+                # Skip empty lines and comments
+                if not line or line.startswith('#'):
+                    continue
+                # Check if it's a valid URL
+                if line.startswith('http://') or line.startswith('https://'):
+                    stream_url = line
+                    break
+
+            if not stream_url:
+                logger.error(f"No stream URL found in M3U file. Content: {m3u_content[:200]}")
+                return False
+
+            logger.info(f"Got stream URL for {station_name}: {stream_url}")
+
+            # Use PlayUrl method which is designed for streaming URLs
+            loop = asyncio.get_event_loop()
+            await loop.run_in_executor(
+                None,
+                lambda: client.PlayUrl(
+                    url=stream_url,
+                    artist=station_name,
+                    album='TuneIn Radio',
+                    track=station_name
+                )
+            )
+            logger.info(f"Playing TuneIn station: {station_name}")
+            return True
+
+        except Exception as e:
+            logger.error(f"Failed to play TuneIn station {station_name}: {e}", exc_info=True)
             return False
 
     def _load_persisted_devices(self):
