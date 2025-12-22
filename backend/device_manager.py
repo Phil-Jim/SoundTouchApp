@@ -9,7 +9,9 @@ import aiohttp
 from bosesoundtouchapi import SoundTouchDevice, SoundTouchClient
 from bosesoundtouchapi.soundtouchdiscovery import SoundTouchDiscovery
 from bosesoundtouchapi.soundtouchkeys import SoundTouchKeys
+from bosesoundtouchapi.soundtouchsources import SoundTouchSources
 from bosesoundtouchapi.models import KeyStates
+from bosesoundtouchapi.models.contentitem import ContentItem
 from models import DeviceInfo, VolumeInfo, NowPlayingInfo, PresetInfo, SourceInfo
 
 logger = logging.getLogger(__name__)
@@ -545,6 +547,41 @@ class DeviceManager:
 
         except Exception as e:
             logger.error(f"Failed to play radio station for {device_id}: {e}", exc_info=True)
+            return False
+
+    async def play_spotify(self, device_id: str, spotify_uri: str, spotify_user_id: str) -> bool:
+        """
+        Play Spotify content on the device.
+
+        Args:
+            device_id: Device ID
+            spotify_uri: Spotify URI (track, album, or playlist)
+            spotify_user_id: Spotify user ID
+
+        Returns:
+            True if successful
+        """
+        client = self.get_client(device_id)
+        if not client:
+            return False
+
+        try:
+            # Create ContentItem for Spotify
+            content_item = ContentItem(
+                source=SoundTouchSources.SPOTIFY,
+                location=spotify_uri,
+                sourceAccount=spotify_user_id
+            )
+
+            loop = asyncio.get_event_loop()
+            await loop.run_in_executor(
+                None,
+                lambda: client.PlayContentItem(content_item)
+            )
+            logger.info(f"Playing Spotify URI {spotify_uri} on {device_id}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to play Spotify on {device_id}: {e}", exc_info=True)
             return False
 
     async def search_tunein(self, query: str) -> List[Dict]:

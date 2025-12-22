@@ -27,6 +27,17 @@ const PresetButtons = ({ deviceId }) => {
   const handlePresetClick = async (presetId) => {
     setActivePreset(presetId);
     try {
+      // Check if this preset is a Spotify source
+      const preset = presets.find((p) => p.preset_id === presetId);
+
+      // If it's a Spotify preset, switch to Spotify source first
+      if (preset?.source === 'SPOTIFY' && preset?.source_account) {
+        await api.selectSource(deviceId, 'SPOTIFY', preset.source_account);
+        // Small delay to let source switch complete
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+
+      // Then play the preset
       await api.playPreset(deviceId, presetId);
     } catch (err) {
       console.error(`Failed to play preset ${presetId}:`, err);

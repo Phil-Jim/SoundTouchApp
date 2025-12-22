@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     # WebSocket settings
     WS_HEARTBEAT_INTERVAL: int = 30  # seconds
 
+    # Spotify settings
+    SPOTIFY_CLIENT_ID: Optional[str] = None
+    SPOTIFY_CLIENT_SECRET: Optional[str] = None
+    SPOTIFY_USER_ID: Optional[str] = None
+
     class Config:
         env_file = ".env"
         case_sensitive = True

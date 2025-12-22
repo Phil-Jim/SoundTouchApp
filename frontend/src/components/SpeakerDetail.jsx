@@ -15,6 +15,14 @@ const SpeakerDetail = ({ device, onBack, onUpdate }) => {
   const [zone, setZone] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectingSource, setSelectingSource] = useState(null);
+  const [spotifyQuery, setSpotifyQuery] = useState('');
+  const [spotifyResults, setSpotifyResults] = useState([]);
+  const [searchingSpotify, setSearchingSpotify] = useState(false);
+  const [spotifySearchType, setSpotifySearchType] = useState('tracks');
+  const [playingSpotify, setPlayingSpotify] = useState(null);
+  const [spotifyUserId, setSpotifyUserId] = useState(() => {
+    return localStorage.getItem('spotifyUserId') || '';
+  });
   const [radioQuery, setRadioQuery] = useState('');
   const [radioResults, setRadioResults] = useState([]);
   const [searchingRadio, setSearchingRadio] = useState(false);
@@ -63,7 +71,9 @@ const SpeakerDetail = ({ device, onBack, onUpdate }) => {
 
   const handleSelectSource = async (source, sourceAccount) => {
     try {
-      setSelectingSource(source);
+      // Create unique key for this specific source+account combination
+      const sourceKey = sourceAccount ? `${source}:${sourceAccount}` : source;
+      setSelectingSource(sourceKey);
       await api.selectSource(device.device_id, source, sourceAccount);
       // Refresh device details to update now playing
       await fetchDeviceDetails();
@@ -72,6 +82,87 @@ const SpeakerDetail = ({ device, onBack, onUpdate }) => {
       alert(`Failed to select source: ${err.response?.data?.detail || err.message}`);
     } finally {
       setSelectingSource(null);
+    }
+  };
+
+  const handleSearchSpotify = async () => {
+    if (!spotifyQuery || spotifyQuery.trim().length < 2) {
+      return;
+    }
+
+    try {
+      setSearchingSpotify(true);
+      let response;
+
+      if (spotifySearchType === 'tracks') {
+        response = await api.searchSpotifyTracks(spotifyQuery);
+      } else if (spotifySearchType === 'albums') {
+        response = await api.searchSpotifyAlbums(spotifyQuery);
+      } else if (spotifySearchType === 'playlists') {
+        response = await api.searchSpotifyPlaylists(spotifyQuery);
+      }
+
+      setSpotifyResults(response.data || response);
+    } catch (err) {
+      console.error('Failed to search Spotify:', err);
+      if (err.response?.status === 503) {
+        alert('Spotify is not configured. Please set up Spotify API credentials.');
+      } else {
+        alert(`Failed to search: ${err.response?.data?.detail || err.message}`);
+      }
+    } finally {
+      setSearchingSpotify(false);
+    }
+  };
+
+  const handleSpotifyUserIdChange = (newUserId) => {
+    setSpotifyUserId(newUserId);
+    localStorage.setItem('spotifyUserId', newUserId);
+  };
+
+  const handleGetSpotifyUserId = async () => {
+    try {
+      const response = await api.getSpotifyUserId(device.device_id);
+      const data = response.data;
+      const userId = data.spotify_user_id;
+
+      if (userId) {
+        handleSpotifyUserIdChange(userId);
+
+        if (data.count > 1) {
+          alert(
+            `Found ${data.count} Spotify accounts on this speaker.\n\n` +
+            `Using: ${userId}\n\n` +
+            `All accounts: ${data.all_accounts.join(', ')}\n\n` +
+            `You can manually enter a different one if needed.`
+          );
+        } else {
+          alert(`Spotify User ID retrieved: ${userId}`);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to get Spotify user ID:', err);
+      alert(
+        err.response?.data?.detail ||
+        'Failed to get Spotify User ID from speaker sources.'
+      );
+    }
+  };
+
+  const handlePlaySpotify = async (item) => {
+    // Open in Spotify app or web player
+    const spotifyUrl = item.uri.replace('spotify:', 'https://open.spotify.com/').replace(/:/g, '/');
+
+    // Try to open in Spotify app first, fallback to web
+    window.open(spotifyUrl, '_blank');
+
+    // Copy URI to clipboard as backup
+    if (navigator.clipboard) {
+      try {
+        await navigator.clipboard.writeText(item.uri);
+      } catch (err) {
+        console.error('Failed to copy to clipboard:', err);
+      }
     }
   };
 
@@ -322,99 +413,115 @@ const SpeakerDetail = ({ device, onBack, onUpdate }) => {
             <h3 style={sectionTitleStyle}>Select Source</h3>
             <div style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(0, 1fr))',
               gap: '12px',
             }}>
-              {sources
-                .filter(source => {
-                  // Show if READY, or if unavailable but can be selected for pairing
-                  const canSelectWhenUnavailable = ['BLUETOOTH', 'AUX', 'AIRPLAY'].includes(source.source);
-                  return source.status === 'READY' || canSelectWhenUnavailable;
-                })
-                .map((source, index) => {
-                const isActive = source.source === nowPlaying?.source;
-                const isSelecting = selectingSource === source.source;
-                const isUnavailable = source.status === 'UNAVAILABLE';
-                // Allow Bluetooth and AUX even when unavailable (for pairing/connection)
-                const canSelectWhenUnavailable = ['BLUETOOTH', 'AUX', 'AIRPLAY'].includes(source.source);
-                const isDisabled = (selectingSource && !isSelecting) || (isUnavailable && !canSelectWhenUnavailable);
+              {(() => {
+                // Filter to only allowed sources
+                const allowedSources = ['SPOTIFY', 'TUNEIN', 'BLUETOOTH', 'AUX'];
+                const filtered = sources.filter(source => allowedSources.includes(source.source));
 
-                return (
-                  <button
-                    key={index}
-                    onClick={() => handleSelectSource(source.source, source.source_account)}
-                    disabled={isDisabled || isSelecting}
-                    title={
-                      isUnavailable && canSelectWhenUnavailable
-                        ? `Click to switch to ${source.source} (enables pairing/connection)`
-                        : isUnavailable
-                        ? 'Source unavailable'
-                        : ''
-                    }
-                    style={{
-                      padding: '12px',
-                      borderRadius: '8px',
-                      border: isActive ? '2px solid #1DB954' : '2px solid #444',
-                      textAlign: 'center',
-                      backgroundColor: isActive ? '#1a1a1a' : 'transparent',
-                      cursor: (isDisabled || isSelecting) ? 'not-allowed' : 'pointer',
-                      opacity: (isDisabled || isSelecting) ? 0.4 : (isUnavailable && canSelectWhenUnavailable) ? 0.7 : 1,
-                      transition: 'all 0.2s',
-                      position: 'relative',
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!isDisabled && !isSelecting) {
-                        e.currentTarget.style.backgroundColor = '#333';
-                        e.currentTarget.style.borderColor = '#1DB954';
+                // Group Spotify sources
+                const spotifySources = filtered.filter(s => s.source === 'SPOTIFY');
+                const otherSources = filtered.filter(s => s.source !== 'SPOTIFY');
+
+                // Create consolidated source list
+                const consolidatedSources = [];
+
+                // Add single Spotify entry if there are any Spotify sources
+                if (spotifySources.length > 0) {
+                  consolidatedSources.push({
+                    source: 'SPOTIFY',
+                    source_account: spotifySources[0].source_account, // Use first account
+                    status: spotifySources[0].status,
+                    displayName: 'Spotify'
+                  });
+                }
+
+                // Add other sources with renamed TUNEIN
+                otherSources.forEach(source => {
+                  consolidatedSources.push({
+                    ...source,
+                    displayName: source.source === 'TUNEIN' ? 'Radio' : source.source
+                  });
+                });
+
+                return consolidatedSources.map((source, index) => {
+                  const isActive = source.source === nowPlaying?.source;
+                  const sourceKey = source.source_account ? `${source.source}:${source.source_account}` : source.source;
+                  const isSelecting = selectingSource === sourceKey;
+                  const isUnavailable = source.status === 'UNAVAILABLE';
+                  const canSelectWhenUnavailable = ['BLUETOOTH', 'AUX'].includes(source.source);
+                  const isDisabled = (selectingSource && !isSelecting) || (isUnavailable && !canSelectWhenUnavailable);
+
+                  return (
+                    <button
+                      key={index}
+                      onClick={() => handleSelectSource(source.source, source.source_account)}
+                      disabled={isDisabled || isSelecting}
+                      title={
+                        isUnavailable && canSelectWhenUnavailable
+                          ? `Click to switch to ${source.displayName} (enables pairing/connection)`
+                          : isUnavailable
+                          ? 'Source unavailable'
+                          : ''
                       }
-                    }}
-                    onMouseLeave={(e) => {
-                      if (!isActive) {
-                        e.currentTarget.style.backgroundColor = 'transparent';
-                        e.currentTarget.style.borderColor = '#444';
-                      }
-                    }}
-                  >
-                    {isSelecting && (
-                      <div style={{
-                        width: '16px',
-                        height: '16px',
-                        border: '2px solid transparent',
-                        borderTopColor: '#1DB954',
-                        borderRadius: '50%',
-                        margin: '0 auto 8px',
-                        animation: 'spin 1s linear infinite'
-                      }}></div>
-                    )}
-                    <div style={{
-                      fontSize: '14px',
-                      fontWeight: '500',
-                      color: isActive ? '#1DB954' : (isUnavailable && !canSelectWhenUnavailable ? '#666' : 'white'),
-                    }}>
-                      {source.source}
-                      {isUnavailable && canSelectWhenUnavailable && (
-                        <span style={{ fontSize: '11px', marginLeft: '4px', opacity: 0.7, color: '#1DB954' }}>
-                          (click to pair)
-                        </span>
+                      style={{
+                        padding: '12px',
+                        borderRadius: '8px',
+                        border: isActive ? '2px solid #1DB954' : '2px solid #444',
+                        textAlign: 'center',
+                        backgroundColor: isActive ? '#1a1a1a' : 'transparent',
+                        cursor: (isDisabled || isSelecting) ? 'not-allowed' : 'pointer',
+                        opacity: (isDisabled || isSelecting) ? 0.4 : (isUnavailable && canSelectWhenUnavailable) ? 0.7 : 1,
+                        transition: 'all 0.2s',
+                        position: 'relative',
+                      }}
+                      onMouseEnter={(e) => {
+                        if (!isDisabled && !isSelecting) {
+                          e.currentTarget.style.backgroundColor = '#333';
+                          e.currentTarget.style.borderColor = '#1DB954';
+                        }
+                      }}
+                      onMouseLeave={(e) => {
+                        if (!isActive) {
+                          e.currentTarget.style.backgroundColor = 'transparent';
+                          e.currentTarget.style.borderColor = '#444';
+                        }
+                      }}
+                    >
+                      {isSelecting && (
+                        <div style={{
+                          width: '16px',
+                          height: '16px',
+                          border: '2px solid transparent',
+                          borderTopColor: '#1DB954',
+                          borderRadius: '50%',
+                          margin: '0 auto 8px',
+                          animation: 'spin 1s linear infinite'
+                        }}></div>
                       )}
-                      {isUnavailable && !canSelectWhenUnavailable && (
-                        <span style={{ fontSize: '11px', marginLeft: '4px', opacity: 0.7 }}>
-                          (unavailable)
-                        </span>
-                      )}
-                    </div>
-                    {source.source_account && (
                       <div style={{
-                        fontSize: '12px',
-                        color: isUnavailable ? '#555' : '#b3b3b3',
-                        marginTop: '4px',
+                        fontSize: '14px',
+                        fontWeight: '500',
+                        color: isActive ? '#1DB954' : (isUnavailable && !canSelectWhenUnavailable ? '#666' : 'white'),
                       }}>
-                        {source.source_account}
+                        {source.displayName}
+                        {isUnavailable && canSelectWhenUnavailable && (
+                          <span style={{ fontSize: '11px', marginLeft: '4px', opacity: 0.7, color: '#1DB954' }}>
+                            (click to pair)
+                          </span>
+                        )}
+                        {isUnavailable && !canSelectWhenUnavailable && (
+                          <span style={{ fontSize: '11px', marginLeft: '4px', opacity: 0.7 }}>
+                            (unavailable)
+                          </span>
+                        )}
                       </div>
-                    )}
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                });
+              })()}
             </div>
           </div>
         )}

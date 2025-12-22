@@ -16,6 +16,8 @@ from models import (
 from device_manager import device_manager
 from zone_manager import zone_manager
 from websocket_handler import connection_manager
+import spotify_manager as spotify_module
+from spotify_manager import initialize_spotify
 
 # Configure logging
 logging.basicConfig(
@@ -30,6 +32,13 @@ async def lifespan(app: FastAPI):
     """Application lifespan manager."""
     # Startup
     logger.info("Starting SoundTouch Controller API...")
+
+    # Initialize Spotify
+    if settings.SPOTIFY_CLIENT_ID and settings.SPOTIFY_CLIENT_SECRET:
+        logger.info("Initializing Spotify API...")
+        initialize_spotify(settings.SPOTIFY_CLIENT_ID, settings.SPOTIFY_CLIENT_SECRET)
+    else:
+        logger.warning("Spotify API credentials not configured")
 
     # Load persisted devices first
     logger.info("Loading persisted devices...")
@@ -288,6 +297,126 @@ async def play_tunein_station(device_id: str, station_data: dict):
         raise HTTPException(status_code=400, detail="Failed to play station")
 
     return {"status": "success", "station": station_name}
+
+
+# ===== Spotify Endpoints =====
+
+@app.get("/api/spotify/search/tracks")
+async def search_spotify_tracks(query: str, limit: int = 20):
+    """Search Spotify for tracks."""
+    if not spotify_module.spotify_manager or not spotify_module.spotify_manager.is_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Spotify API not configured. Please set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET."
+        )
+
+    if not query or len(query.strip()) < 2:
+        raise HTTPException(status_code=400, detail="Query must be at least 2 characters")
+
+    results = await spotify_module.spotify_manager.search_tracks(query, limit)
+    return results
+
+
+@app.get("/api/spotify/search/albums")
+async def search_spotify_albums(query: str, limit: int = 20):
+    """Search Spotify for albums."""
+    if not spotify_module.spotify_manager or not spotify_module.spotify_manager.is_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Spotify API not configured. Please set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET."
+        )
+
+    if not query or len(query.strip()) < 2:
+        raise HTTPException(status_code=400, detail="Query must be at least 2 characters")
+
+    results = await spotify_module.spotify_manager.search_albums(query, limit)
+    return results
+
+
+@app.get("/api/spotify/search/playlists")
+async def search_spotify_playlists(query: str, limit: int = 20):
+    """Search Spotify for playlists."""
+    if not spotify_module.spotify_manager or not spotify_module.spotify_manager.is_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Spotify API not configured. Please set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET."
+        )
+
+    if not query or len(query.strip()) < 2:
+        raise HTTPException(status_code=400, detail="Query must be at least 2 characters")
+
+    results = await spotify_module.spotify_manager.search_playlists(query, limit)
+    return results
+
+
+@app.get("/api/devices/{device_id}/spotify/user-id")
+async def get_spotify_user_id(device_id: str):
+    """Get available Spotify user IDs from the device's sources."""
+    device = device_manager.get_device(device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    try:
+        sources = await device_manager.get_sources(device_id)
+
+        # Find all Spotify sources
+        spotify_sources = [
+            s for s in sources
+            if s.source and s.source.upper() == "SPOTIFY" and s.source_account
+        ]
+
+        if not spotify_sources:
+            raise HTTPException(
+                status_code=404,
+                detail="No Spotify accounts found. Please link Spotify to your speaker using the SoundTouch app first."
+            )
+
+        # Return the first Spotify account (or all of them)
+        if len(spotify_sources) == 1:
+            return {
+                "spotify_user_id": spotify_sources[0].source_account,
+                "count": 1
+            }
+        else:
+            return {
+                "spotify_user_id": spotify_sources[0].source_account,
+                "count": len(spotify_sources),
+                "all_accounts": [s.source_account for s in spotify_sources]
+            }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get Spotify user ID: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to get Spotify user ID: {str(e)}"
+        )
+
+
+@app.post("/api/devices/{device_id}/spotify/play")
+async def play_spotify(device_id: str, spotify_data: dict):
+    """Play Spotify content on a device."""
+    device = device_manager.get_device(device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    spotify_uri = spotify_data.get("uri")
+    spotify_user_id = spotify_data.get("user_id") or settings.SPOTIFY_USER_ID
+
+    if not spotify_user_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Spotify user ID required. Please enter your Spotify user ID in settings."
+        )
+
+    if not spotify_uri:
+        raise HTTPException(status_code=400, detail="Missing Spotify URI")
+
+    success = await device_manager.play_spotify(device_id, spotify_uri, spotify_user_id)
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to play Spotify content")
+
+    return {"status": "success", "uri": spotify_uri}
 
 
 # ===== Multiroom Zone Endpoints =====

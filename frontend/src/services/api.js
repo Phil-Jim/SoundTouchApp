@@ -64,6 +64,18 @@ export const searchTuneIn = (query) => api.get(`/api/tunein/search?query=${encod
 export const playTuneInStation = (deviceId, station) =>
   api.post(`/api/devices/${deviceId}/tunein/play`, station);
 
+// Spotify
+export const searchSpotifyTracks = (query, limit = 20) =>
+  api.get(`/api/spotify/search/tracks?query=${encodeURIComponent(query)}&limit=${limit}`);
+export const searchSpotifyAlbums = (query, limit = 20) =>
+  api.get(`/api/spotify/search/albums?query=${encodeURIComponent(query)}&limit=${limit}`);
+export const searchSpotifyPlaylists = (query, limit = 20) =>
+  api.get(`/api/spotify/search/playlists?query=${encodeURIComponent(query)}&limit=${limit}`);
+export const getSpotifyUserId = (deviceId) =>
+  api.get(`/api/devices/${deviceId}/spotify/user-id`);
+export const playSpotify = (deviceId, spotifyData) =>
+  api.post(`/api/devices/${deviceId}/spotify/play`, spotifyData);
+
 // Health
 export const healthCheck = () => api.get('/api/health');
 
