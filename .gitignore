@@ -6,3 +6,10 @@ dist/
 *.pyc
 .env
 .env.local
+
+# Device persistence file (generated at runtime)
+backend/devices.json
+
+# Backup and temporary files
+*.backup
+backend/check_models.py

@@ -85,3 +85,13 @@ class WebSocketMessage(BaseModel):
     event_type: str
     device_id: str
     data: dict
+
+
+class RadioStationInfo(BaseModel):
+    """Radio station information."""
+    station_id: str
+    name: str
+    source: str  # e.g., "TUNEIN", "IHEART", "PANDORA"
+    description: Optional[str] = None
+    image_url: Optional[str] = None
+    content_item: Optional[dict] = None  # Store raw ContentItem data for playback

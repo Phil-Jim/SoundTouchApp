@@ -1,12 +1,19 @@
 """Device discovery and management for SoundTouch speakers."""
 import asyncio
+import json
 import logging
-from typing import Dict, Optional, List
-from bosesoundtouchapi import SoundTouchDevice
+from pathlib import Path
+from typing import Dict, Optional, List, Any
+from bosesoundtouchapi import SoundTouchDevice, SoundTouchClient
 from bosesoundtouchapi.soundtouchdiscovery import SoundTouchDiscovery
+from bosesoundtouchapi.soundtouchkeys import SoundTouchKeys
+from bosesoundtouchapi.models import KeyStates
 from models import DeviceInfo, VolumeInfo, NowPlayingInfo, PresetInfo, SourceInfo
 
 logger = logging.getLogger(__name__)
+
+# Persistence file path
+DEVICES_FILE = Path(__file__).parent / "devices.json"
 
 
 class DeviceManager:
@@ -15,8 +22,10 @@ class DeviceManager:
     def __init__(self):
         """Initialize device manager."""
         self.devices: Dict[str, SoundTouchDevice] = {}
+        self.clients: Dict[str, SoundTouchClient] = {}
         self.device_info: Dict[str, DeviceInfo] = {}
         self._discovery_lock = asyncio.Lock()
+        self._load_persisted_devices()
 
     async def discover_devices(self, timeout: int = 5) -> List[DeviceInfo]:
         """
@@ -46,6 +55,7 @@ class DeviceManager:
                 for device in devices:
                     device_id = device.config.device_id
                     self.devices[device_id] = device
+                    self.clients[device_id] = SoundTouchClient(device)
 
                     # Get device info
                     info = await self._get_device_info(device)
@@ -92,6 +102,18 @@ class DeviceManager:
         """
         return self.devices.get(device_id)
 
+    def get_client(self, device_id: str) -> Optional[SoundTouchClient]:
+        """
+        Get client by device ID.
+
+        Args:
+            device_id: Device ID
+
+        Returns:
+            SoundTouch client or None
+        """
+        return self.clients.get(device_id)
+
     def get_all_devices(self) -> List[DeviceInfo]:
         """
         Get all known devices.
@@ -120,7 +142,7 @@ class DeviceManager:
             )
             logger.info(f"SoundTouchDevice created for {ip_address}")
 
-            # Get device info using PascalCase properties
+            # Get device info using PascalCase properties directly from device
             device_id = device.DeviceId if hasattr(device, 'DeviceId') else None
             device_name = device.DeviceName if hasattr(device, 'DeviceName') else f'Speaker at {ip_address}'
             device_type = device.DeviceType if hasattr(device, 'DeviceType') else 'SoundTouch'
@@ -130,6 +152,7 @@ class DeviceManager:
 
             if device_id:
                 self.devices[device_id] = device
+                self.clients[device_id] = SoundTouchClient(device)
 
                 info = DeviceInfo(
                     device_id=device_id,
@@ -142,6 +165,10 @@ class DeviceManager:
                 self.device_info[device_id] = info
 
                 logger.info(f"Manually added device: {info.name} ({device_id})")
+
+                # Save to persistence file
+                self._save_persisted_devices()
+
                 return info
             else:
                 logger.error(f"Failed to add device at {ip_address}: Could not get device_id")
@@ -161,17 +188,17 @@ class DeviceManager:
         Returns:
             Volume information or None
         """
-        device = self.get_device(device_id)
-        if not device:
+        client = self.get_client(device_id)
+        if not client:
             return None
 
         try:
             loop = asyncio.get_event_loop()
-            volume = await loop.run_in_executor(None, lambda: device.volume())
+            volume = await loop.run_in_executor(None, lambda: client.GetVolume())
 
             return VolumeInfo(
-                actual=volume.actual,
-                muted=volume.muted if hasattr(volume, 'muted') else False
+                actual=volume.Actual if hasattr(volume, 'Actual') else 0,
+                muted=volume.IsMuted if hasattr(volume, 'IsMuted') else False
             )
         except Exception as e:
             logger.error(f"Failed to get volume for {device_id}: {e}")
@@ -188,13 +215,13 @@ class DeviceManager:
         Returns:
             True if successful
         """
-        device = self.get_device(device_id)
-        if not device:
+        client = self.get_client(device_id)
+        if not client:
             return False
 
         try:
             loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, lambda: device.set_volume(volume))
+            await loop.run_in_executor(None, lambda: client.SetVolumeLevel(volume))
             logger.info(f"Set volume for {device_id} to {volume}")
             return True
         except Exception as e:
@@ -211,22 +238,22 @@ class DeviceManager:
         Returns:
             Now playing information or None
         """
-        device = self.get_device(device_id)
-        if not device:
+        client = self.get_client(device_id)
+        if not client:
             return None
 
         try:
             loop = asyncio.get_event_loop()
-            now_playing = await loop.run_in_executor(None, lambda: device.now_playing())
+            now_playing = await loop.run_in_executor(None, lambda: client.GetNowPlayingStatus())
 
             return NowPlayingInfo(
-                source=now_playing.source if hasattr(now_playing, 'source') else None,
-                track=now_playing.track if hasattr(now_playing, 'track') else None,
-                artist=now_playing.artist if hasattr(now_playing, 'artist') else None,
-                album=now_playing.album if hasattr(now_playing, 'album') else None,
-                station_name=now_playing.station_name if hasattr(now_playing, 'station_name') else None,
-                art_url=now_playing.art_url if hasattr(now_playing, 'art_url') else None,
-                play_status=now_playing.play_status if hasattr(now_playing, 'play_status') else None
+                source=now_playing.Source if hasattr(now_playing, 'Source') else None,
+                track=now_playing.Track if hasattr(now_playing, 'Track') else None,
+                artist=now_playing.Artist if hasattr(now_playing, 'Artist') else None,
+                album=now_playing.Album if hasattr(now_playing, 'Album') else None,
+                station_name=now_playing.StationName if hasattr(now_playing, 'StationName') else None,
+                art_url=now_playing.ArtUrl if hasattr(now_playing, 'ArtUrl') else None,
+                play_status=now_playing.PlayStatus if hasattr(now_playing, 'PlayStatus') else None
             )
         except Exception as e:
             logger.error(f"Failed to get now playing for {device_id}: {e}")
@@ -242,22 +269,23 @@ class DeviceManager:
         Returns:
             List of presets
         """
-        device = self.get_device(device_id)
-        if not device:
+        client = self.get_client(device_id)
+        if not client:
             return []
 
         try:
             loop = asyncio.get_event_loop()
-            presets = await loop.run_in_executor(None, lambda: device.presets())
+            preset_list_obj = await loop.run_in_executor(None, lambda: client.GetPresetList())
 
             preset_list = []
-            for preset in presets:
-                preset_list.append(PresetInfo(
-                    preset_id=preset.preset_id,
-                    name=preset.name if hasattr(preset, 'name') else None,
-                    source=preset.source if hasattr(preset, 'source') else None,
-                    is_available=True
-                ))
+            if hasattr(preset_list_obj, 'Presets'):
+                for preset in preset_list_obj.Presets:
+                    preset_list.append(PresetInfo(
+                        preset_id=preset.PresetId if hasattr(preset, 'PresetId') else 0,
+                        name=preset.Name if hasattr(preset, 'Name') else None,
+                        source=preset.Source if hasattr(preset, 'Source') else None,
+                        is_available=True
+                    ))
 
             return preset_list
         except Exception as e:
@@ -275,13 +303,13 @@ class DeviceManager:
         Returns:
             True if successful
         """
-        device = self.get_device(device_id)
-        if not device:
+        client = self.get_client(device_id)
+        if not client:
             return False
 
         try:
             loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, lambda: device.select_preset(preset_id))
+            await loop.run_in_executor(None, lambda: client.SelectPreset(preset_id))
             logger.info(f"Playing preset {preset_id} on {device_id}")
             return True
         except Exception as e:
@@ -298,22 +326,23 @@ class DeviceManager:
         Returns:
             List of sources
         """
-        device = self.get_device(device_id)
-        if not device:
+        client = self.get_client(device_id)
+        if not client:
             return []
 
         try:
             loop = asyncio.get_event_loop()
-            sources = await loop.run_in_executor(None, lambda: device.list_sources())
+            source_list_obj = await loop.run_in_executor(None, lambda: client.GetSourceList())
 
             source_list = []
-            for source in sources:
-                source_list.append(SourceInfo(
-                    source=source.source,
-                    source_account=source.source_account if hasattr(source, 'source_account') else None,
-                    status=source.status if hasattr(source, 'status') else None,
-                    is_local=source.is_local if hasattr(source, 'is_local') else True
-                ))
+            if hasattr(source_list_obj, 'SourceItems'):
+                for source in source_list_obj.SourceItems:
+                    source_list.append(SourceInfo(
+                        source=source.Source if hasattr(source, 'Source') else None,
+                        source_account=source.SourceAccount if hasattr(source, 'SourceAccount') else None,
+                        status=source.Status if hasattr(source, 'Status') else None,
+                        is_local=source.IsLocal if hasattr(source, 'IsLocal') else True
+                    ))
 
             return source_list
         except Exception as e:
@@ -330,13 +359,14 @@ class DeviceManager:
         Returns:
             True if successful
         """
-        device = self.get_device(device_id)
-        if not device:
+        client = self.get_client(device_id)
+        if not client:
             return False
 
         try:
             loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, lambda: device.power_toggle())
+            # Use Action method to simulate pressing the POWER key (both press and release)
+            await loop.run_in_executor(None, lambda: client.Action(SoundTouchKeys.POWER, KeyStates.Both))
             logger.info(f"Toggled power for {device_id}")
             return True
         except Exception as e:
@@ -345,13 +375,13 @@ class DeviceManager:
 
     async def play(self, device_id: str) -> bool:
         """Play."""
-        device = self.get_device(device_id)
-        if not device:
+        client = self.get_client(device_id)
+        if not client:
             return False
 
         try:
             loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, lambda: device.play())
+            await loop.run_in_executor(None, lambda: client.MediaPlay())
             return True
         except Exception as e:
             logger.error(f"Failed to play on {device_id}: {e}")
@@ -359,13 +389,13 @@ class DeviceManager:
 
     async def pause(self, device_id: str) -> bool:
         """Pause."""
-        device = self.get_device(device_id)
-        if not device:
+        client = self.get_client(device_id)
+        if not client:
             return False
 
         try:
             loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, lambda: device.pause())
+            await loop.run_in_executor(None, lambda: client.MediaPause())
             return True
         except Exception as e:
             logger.error(f"Failed to pause on {device_id}: {e}")
@@ -373,13 +403,13 @@ class DeviceManager:
 
     async def stop(self, device_id: str) -> bool:
         """Stop."""
-        device = self.get_device(device_id)
-        if not device:
+        client = self.get_client(device_id)
+        if not client:
             return False
 
         try:
             loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, lambda: device.stop())
+            await loop.run_in_executor(None, lambda: client.MediaStop())
             return True
         except Exception as e:
             logger.error(f"Failed to stop on {device_id}: {e}")
@@ -387,13 +417,13 @@ class DeviceManager:
 
     async def next_track(self, device_id: str) -> bool:
         """Next track."""
-        device = self.get_device(device_id)
-        if not device:
+        client = self.get_client(device_id)
+        if not client:
             return False
 
         try:
             loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, lambda: device.next_track())
+            await loop.run_in_executor(None, lambda: client.MediaNextTrack())
             return True
         except Exception as e:
             logger.error(f"Failed to skip to next track on {device_id}: {e}")
@@ -401,13 +431,13 @@ class DeviceManager:
 
     async def previous_track(self, device_id: str) -> bool:
         """Previous track."""
-        device = self.get_device(device_id)
-        if not device:
+        client = self.get_client(device_id)
+        if not client:
             return False
 
         try:
             loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, lambda: device.previous_track())
+            await loop.run_in_executor(None, lambda: client.MediaPreviousTrack())
             return True
         except Exception as e:
             logger.error(f"Failed to go to previous track on {device_id}: {e}")
@@ -415,17 +445,158 @@ class DeviceManager:
 
     async def mute(self, device_id: str) -> bool:
         """Toggle mute."""
-        device = self.get_device(device_id)
-        if not device:
+        client = self.get_client(device_id)
+        if not client:
             return False
 
         try:
             loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, lambda: device.mute())
+            await loop.run_in_executor(None, lambda: client.Mute())
             return True
         except Exception as e:
             logger.error(f"Failed to mute {device_id}: {e}")
             return False
+
+    async def select_source(self, device_id: str, source: str, source_account: Optional[str] = None) -> bool:
+        """
+        Select a source on the device.
+
+        Args:
+            device_id: Device ID
+            source: Source name (e.g., "AUX", "BLUETOOTH", "SPOTIFY", "PRODUCT")
+            source_account: Optional source account
+
+        Returns:
+            True if successful
+        """
+        client = self.get_client(device_id)
+        if not client:
+            return False
+
+        try:
+            loop = asyncio.get_event_loop()
+            await loop.run_in_executor(None, lambda: client.SelectSource(source.upper(), source_account))
+            logger.info(f"Selected source {source} for {device_id}")
+            return True
+
+        except Exception as e:
+            logger.error(f"Failed to select source {source} for {device_id}: {e}", exc_info=True)
+            return False
+
+    async def search_radio_stations(self, device_id: str, query: str, source: str = "TUNEIN") -> List[Dict]:
+        """
+        Search for radio stations.
+
+        Note: Complex navigation required - not fully implemented yet.
+        Use source selection to play TUNEIN/radio sources instead.
+
+        Args:
+            device_id: Device ID
+            query: Search query
+            source: Source name (default: TUNEIN)
+
+        Returns:
+            Empty list (not implemented)
+        """
+        logger.info(f"Radio search not fully implemented - use source selection for {source}")
+        return []
+
+    async def play_radio_station(self, device_id: str, station_data: Dict) -> bool:
+        """
+        Play a radio station.
+
+        Args:
+            device_id: Device ID
+            station_data: Station data including content_item
+
+        Returns:
+            True if successful
+        """
+        client = self.get_client(device_id)
+        if not client:
+            return False
+
+        try:
+            loop = asyncio.get_event_loop()
+
+            # Try to play using select_source with the station source
+            source = station_data.get("source", "TUNEIN")
+            # Use select_source to switch to the radio source
+            await loop.run_in_executor(None, lambda: client.SelectSource(source, None))
+            logger.info(f"Playing radio station on {device_id}: {station_data.get('name')}")
+            return True
+
+        except Exception as e:
+            logger.error(f"Failed to play radio station for {device_id}: {e}", exc_info=True)
+            return False
+
+    def _load_persisted_devices(self):
+        """Load persisted devices from JSON file."""
+        if not DEVICES_FILE.exists():
+            logger.info("No persisted devices file found")
+            return
+
+        try:
+            with open(DEVICES_FILE, 'r') as f:
+                data = json.load(f)
+                logger.info(f"Loaded {len(data)} persisted devices")
+
+                # Reconnect to persisted devices
+                for device_data in data:
+                    ip_address = device_data.get('ip_address')
+                    if ip_address:
+                        # Schedule device reconnection (will be done asynchronously)
+                        logger.info(f"Will reconnect to persisted device at {ip_address}")
+
+        except Exception as e:
+            logger.error(f"Failed to load persisted devices: {e}")
+
+    def _save_persisted_devices(self):
+        """Save manually added devices to JSON file."""
+        try:
+            # Only save devices with IP addresses (manually added ones)
+            devices_to_save = []
+            for device_id, info in self.device_info.items():
+                if info.ip_address:
+                    devices_to_save.append({
+                        'device_id': info.device_id,
+                        'name': info.name,
+                        'ip_address': info.ip_address,
+                        'mac_address': info.mac_address,
+                        'device_type': info.device_type
+                    })
+
+            with open(DEVICES_FILE, 'w') as f:
+                json.dump(devices_to_save, f, indent=2)
+
+            logger.info(f"Saved {len(devices_to_save)} devices to {DEVICES_FILE}")
+
+        except Exception as e:
+            logger.error(f"Failed to save persisted devices: {e}")
+
+    async def load_persisted_devices(self):
+        """Asynchronously load and reconnect to persisted devices."""
+        if not DEVICES_FILE.exists():
+            return []
+
+        try:
+            with open(DEVICES_FILE, 'r') as f:
+                data = json.load(f)
+
+            loaded_devices = []
+            for device_data in data:
+                ip_address = device_data.get('ip_address')
+                if ip_address:
+                    logger.info(f"Reconnecting to persisted device at {ip_address}")
+                    device_info = await self.add_device_by_ip(ip_address)
+                    if device_info:
+                        loaded_devices.append(device_info)
+
+            return loaded_devices
+
+        except Exception as e:
+            logger.error(f"Failed to load persisted devices: {e}")
+            return []
 
 
 # Global device manager instance

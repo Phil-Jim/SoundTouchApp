@@ -11,7 +11,7 @@ from config import settings
 from models import (
     DeviceInfo, VolumeInfo, VolumeSet, NowPlayingInfo,
     PresetInfo, SourceInfo, SourceSelect, ZoneInfo,
-    ZoneCreate, ZoneModify, PowerState
+    ZoneCreate, ZoneModify, PowerState, RadioStationInfo
 )
 from device_manager import device_manager
 from zone_manager import zone_manager
@@ -30,9 +30,16 @@ async def lifespan(app: FastAPI):
     """Application lifespan manager."""
     # Startup
     logger.info("Starting SoundTouch Controller API...")
+
+    # Load persisted devices first
+    logger.info("Loading persisted devices...")
+    persisted = await device_manager.load_persisted_devices()
+    logger.info(f"Loaded {len(persisted)} persisted devices")
+
+    # Then discover new devices
     logger.info("Discovering devices...")
     await device_manager.discover_devices(timeout=settings.DISCOVERY_TIMEOUT)
-    logger.info(f"Found {len(device_manager.get_all_devices())} devices")
+    logger.info(f"Found {len(device_manager.get_all_devices())} devices total")
 
     yield
 
@@ -234,20 +241,48 @@ async def get_sources(device_id: str):
 
 @app.post("/api/devices/{device_id}/sources/select")
 async def select_source(device_id: str, source_data: SourceSelect):
-    """Select a source (AUX, BLUETOOTH, etc.)."""
+    """Select a source (AUX, BLUETOOTH, SPOTIFY, etc.)."""
     device = device_manager.get_device(device_id)
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
 
-    try:
-        # This would require implementing source selection in device_manager
-        # For now, return not implemented
-        raise HTTPException(
-            status_code=501,
-            detail="Source selection to be implemented"
-        )
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    success = await device_manager.select_source(
+        device_id,
+        source_data.source,
+        source_data.source_account
+    )
+
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to select source")
+
+    return {"status": "success", "source": source_data.source}
+
+
+# ===== Radio Endpoints =====
+
+@app.get("/api/devices/{device_id}/radio/search")
+async def search_radio_stations(device_id: str, query: str, source: str = "TUNEIN"):
+    """Search for radio stations."""
+    device = device_manager.get_device(device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    stations = await device_manager.search_radio_stations(device_id, query, source)
+    return stations
+
+
+@app.post("/api/devices/{device_id}/radio/play")
+async def play_radio_station(device_id: str, station_data: dict):
+    """Play a radio station."""
+    device = device_manager.get_device(device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    success = await device_manager.play_radio_station(device_id, station_data)
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to play radio station")
+
+    return {"status": "success", "station": station_data.get("name")}
 
 
 # ===== Multiroom Zone Endpoints =====

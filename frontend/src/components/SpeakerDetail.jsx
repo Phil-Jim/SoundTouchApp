@@ -14,6 +14,7 @@ const SpeakerDetail = ({ device, onBack, onUpdate }) => {
   const [sources, setSources] = useState([]);
   const [zone, setZone] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [selectingSource, setSelectingSource] = useState(null);
 
   useEffect(() => {
     fetchDeviceDetails();
@@ -54,6 +55,20 @@ const SpeakerDetail = ({ device, onBack, onUpdate }) => {
 
   const handleVolumeChange = (newVolume) => {
     setVolume({ ...volume, actual: newVolume });
+  };
+
+  const handleSelectSource = async (source, sourceAccount) => {
+    try {
+      setSelectingSource(source);
+      await api.selectSource(device.device_id, source, sourceAccount);
+      // Refresh device details to update now playing
+      await fetchDeviceDetails();
+    } catch (err) {
+      console.error('Failed to select source:', err);
+      alert(`Failed to select source: ${err.response?.data?.detail || err.message}`);
+    } finally {
+      setSelectingSource(null);
+    }
   };
 
   if (loading) {
@@ -269,43 +284,102 @@ const SpeakerDetail = ({ device, onBack, onUpdate }) => {
         {/* Sources */}
         {sources.length > 0 && (
           <div style={sectionStyle}>
-            <h3 style={sectionTitleStyle}>Available Sources</h3>
+            <h3 style={sectionTitleStyle}>Select Source</h3>
             <div style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
               gap: '12px',
             }}>
-              {sources.map((source, index) => (
-                <div
-                  key={index}
-                  style={{
-                    padding: '12px',
-                    borderRadius: '8px',
-                    border: source.source === nowPlaying?.source
-                      ? '2px solid #1DB954'
-                      : '2px solid #444',
-                    textAlign: 'center',
-                    backgroundColor: source.source === nowPlaying?.source ? '#1a1a1a' : 'transparent',
-                  }}
-                >
-                  <div style={{
-                    fontSize: '14px',
-                    fontWeight: '500',
-                    color: source.source === nowPlaying?.source ? '#1DB954' : 'white',
-                  }}>
-                    {source.source}
-                  </div>
-                  {source.source_account && (
+              {sources
+                .filter(source => {
+                  // Show if READY, or if unavailable but can be selected for pairing
+                  const canSelectWhenUnavailable = ['BLUETOOTH', 'AUX', 'AIRPLAY'].includes(source.source);
+                  return source.status === 'READY' || canSelectWhenUnavailable;
+                })
+                .map((source, index) => {
+                const isActive = source.source === nowPlaying?.source;
+                const isSelecting = selectingSource === source.source;
+                const isUnavailable = source.status === 'UNAVAILABLE';
+                // Allow Bluetooth and AUX even when unavailable (for pairing/connection)
+                const canSelectWhenUnavailable = ['BLUETOOTH', 'AUX', 'AIRPLAY'].includes(source.source);
+                const isDisabled = (selectingSource && !isSelecting) || (isUnavailable && !canSelectWhenUnavailable);
+
+                return (
+                  <button
+                    key={index}
+                    onClick={() => handleSelectSource(source.source, source.source_account)}
+                    disabled={isDisabled || isSelecting}
+                    title={
+                      isUnavailable && canSelectWhenUnavailable
+                        ? `Click to switch to ${source.source} (enables pairing/connection)`
+                        : isUnavailable
+                        ? 'Source unavailable'
+                        : ''
+                    }
+                    style={{
+                      padding: '12px',
+                      borderRadius: '8px',
+                      border: isActive ? '2px solid #1DB954' : '2px solid #444',
+                      textAlign: 'center',
+                      backgroundColor: isActive ? '#1a1a1a' : 'transparent',
+                      cursor: (isDisabled || isSelecting) ? 'not-allowed' : 'pointer',
+                      opacity: (isDisabled || isSelecting) ? 0.4 : (isUnavailable && canSelectWhenUnavailable) ? 0.7 : 1,
+                      transition: 'all 0.2s',
+                      position: 'relative',
+                    }}
+                    onMouseEnter={(e) => {
+                      if (!isDisabled && !isSelecting) {
+                        e.currentTarget.style.backgroundColor = '#333';
+                        e.currentTarget.style.borderColor = '#1DB954';
+                      }
+                    }}
+                    onMouseLeave={(e) => {
+                      if (!isActive) {
+                        e.currentTarget.style.backgroundColor = 'transparent';
+                        e.currentTarget.style.borderColor = '#444';
+                      }
+                    }}
+                  >
+                    {isSelecting && (
+                      <div style={{
+                        width: '16px',
+                        height: '16px',
+                        border: '2px solid transparent',
+                        borderTopColor: '#1DB954',
+                        borderRadius: '50%',
+                        margin: '0 auto 8px',
+                        animation: 'spin 1s linear infinite'
+                      }}></div>
+                    )}
                     <div style={{
-                      fontSize: '12px',
-                      color: '#b3b3b3',
-                      marginTop: '4px',
+                      fontSize: '14px',
+                      fontWeight: '500',
+                      color: isActive ? '#1DB954' : (isUnavailable && !canSelectWhenUnavailable ? '#666' : 'white'),
                     }}>
-                      {source.source_account}
+                      {source.source}
+                      {isUnavailable && canSelectWhenUnavailable && (
+                        <span style={{ fontSize: '11px', marginLeft: '4px', opacity: 0.7, color: '#1DB954' }}>
+                          (click to pair)
+                        </span>
+                      )}
+                      {isUnavailable && !canSelectWhenUnavailable && (
+                        <span style={{ fontSize: '11px', marginLeft: '4px', opacity: 0.7 }}>
+                          (unavailable)
+                        </span>
+                      )}
                     </div>
-                  )}
-                </div>
-              ))}
+                    {source.source_account && (
+                      <div style={{
+                        fontSize: '12px',
+                        color: isUnavailable ? '#555' : '#b3b3b3',
+                        marginTop: '4px',
+                      }}>
+                        {source.source_account}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
