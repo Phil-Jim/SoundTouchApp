@@ -3,7 +3,7 @@ import asyncio
 import logging
 from typing import Dict, List, Optional
 from bosesoundtouchapi import SoundTouchDevice
-from bosesoundtouchapi.models.zone import Zone
+from bosesoundtouchapi.models.zone import Zone, ZoneMember
 from models import ZoneInfo
 from device_manager import device_manager
 
@@ -55,15 +55,10 @@ class ZoneManager:
                 loop = asyncio.get_event_loop()
 
                 # Create zone using SoundTouchClient.CreateZone method
-                # First create a Zone object
-                zone_config = Zone(master_device)
-                for slave in slave_devices:
-                    zone_config.AddMember(slave)
-
-                # Create the zone on the master device
+                # Use CreateZoneFromDevices which handles the Zone object creation
                 await loop.run_in_executor(
                     None,
-                    lambda: master_client.CreateZone(zone_config)
+                    lambda: master_client.CreateZoneFromDevices(master_device, slave_devices)
                 )
 
                 # Create zone info
@@ -120,8 +115,11 @@ class ZoneManager:
                 for slave_id in zone.slave_ids:
                     slave = device_manager.get_device(slave_id)
                     if slave:
-                        zone_config.AddMember(slave)
-                zone_config.AddMember(new_slave)
+                        zone_member = ZoneMember(slave.DeviceId, slave.Host)
+                        zone_config.AddMember(zone_member)
+
+                new_member = ZoneMember(new_slave.DeviceId, new_slave.Host)
+                zone_config.AddMember(new_member)
 
                 await loop.run_in_executor(
                     None,
@@ -177,7 +175,8 @@ class ZoneManager:
                     for slave_id in zone.slave_ids:
                         slave = device_manager.get_device(slave_id)
                         if slave:
-                            zone_config.AddMember(slave)
+                            zone_member = ZoneMember(slave.DeviceId, slave.Host)
+                            zone_config.AddMember(zone_member)
 
                     await loop.run_in_executor(
                         None,
